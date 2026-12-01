@@ -1,21 +1,26 @@
 package main
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"strings"
 )
 
 func handleWebhook(w http.ResponseWriter, r *http.Request) {
-	if CONFIG.WebhookSecret != "" {
-		if r.Header.Get("X-Mini-SOAR-Secret") != CONFIG.WebhookSecret {
-			writeJSON(w, 401, map[string]string{"error": "unauthorized"})
-			return
-		}
+	// webhookAuth (routes()) has already proven the shared secret. Read the raw
+	// body first: the digest is over exactly what the manager sent.
+	b, _ := readAll(r)
+	sum := sha256.Sum256(b)
+	if seenRecently(hex.EncodeToString(sum[:])) {
+		// Wazuh retried an alert this process already handled. Answer 200 so the
+		// retry stops, but do not create a second incident.
+		writeJSON(w, 200, map[string]interface{}{"accepted": false, "duplicate": true})
+		return
 	}
 	var alert map[string]interface{}
-	b, _ := readAll(r)
 	if err := json.Unmarshal(b, &alert); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "invalid JSON"})
 		return
@@ -115,12 +120,12 @@ func handleAPIDelete(w http.ResponseWriter, r *http.Request) {
 
 func handleApprove(w http.ResponseWriter, r *http.Request) {
 	id := mustInt(r.PathValue("id"))
-	writeJSON(w, 200, approve(id, true))
+	writeJSON(w, 200, approve(id, true, actorFrom(r)))
 }
 
 func handleDeny(w http.ResponseWriter, r *http.Request) {
 	id := mustInt(r.PathValue("id"))
-	writeJSON(w, 200, approve(id, false))
+	writeJSON(w, 200, approve(id, false, actorFrom(r)))
 }
 
 func handleAPIAlerts(w http.ResponseWriter, r *http.Request) {

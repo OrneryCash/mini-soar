@@ -45,19 +45,34 @@
       document.getElementById('c-blocks').textContent = stats.active_blocks;
       const tbody = document.getElementById('alert-rows');
       if (!alerts.length) return;
-      const pills = (m) => (m || '').split(',').filter(Boolean)
-        .map(x => `<span class="pill">${x}</span>`).join('');
-      tbody.innerHTML = alerts.map(a => `
-        <tr>
-          <td>${a.id}</td>
-          <td class="mono">${localTime(a.ts)}</td>
-          <td><span class="siem">${a.siem || 'generic'}</span></td>
-          <td>${a.source}</td>
-          <td>${a.title}</td>
-          <td>${sevBadge(a.severity)}</td>
-          <td>${pills(a.matched_playbooks)}</td>
-        </tr>`).join('');
+      tbody.replaceChildren(...alerts.map(alertRow));
     } catch (e) { /* keep last state */ }
+  }
+
+  function siemCell(name) {
+    const td = document.createElement('td');
+    td.appendChild(textEl('span', 'siem', name || 'generic'));
+    return td;
+  }
+  function pillsCell(list) {
+    const td = document.createElement('td');
+    (list || '').split(',').filter(Boolean).forEach(name => {
+      td.appendChild(textEl('span', 'pill', name));
+    });
+    return td;
+  }
+  function alertRow(a) {
+    const tr = document.createElement('tr');
+    tr.appendChild(textEl('td', '', a.id));
+    tr.appendChild(textEl('td', 'mono', localTime(a.ts)));
+    tr.appendChild(siemCell(a.siem));
+    tr.appendChild(textEl('td', '', a.source));
+    tr.appendChild(textEl('td', '', a.title));
+    const sev = document.createElement('td');
+    sev.appendChild(sevBadgeEl(a.severity));
+    tr.appendChild(sev);
+    tr.appendChild(pillsCell(a.matched_playbooks));
+    return tr;
   }
   setInterval(refreshDashboard, 3000);
 </script>

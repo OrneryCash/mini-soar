@@ -113,6 +113,7 @@
       <div class="form-grid">
         <div class="form-row">
           <label>คำค้นหาที่ใช้ตรวจจับ <span class="hint">พิมพ์แล้วกด Enter</span></label>
+          <div class="lock-note" id="pattern-note" style="display:none"></div>
           <div class="chips" id="kw-chips">
             {{range .InitKeywords}}<span class="chip" data-kw="{{.}}">{{.}} <button onclick="this.parentElement.remove()">×</button></span>{{end}}
             <input type="text" id="kw-input" placeholder="เช่น ransomware, encrypt, wannacry">
@@ -159,16 +160,42 @@
 let pbName = null;       // current playbook name ('' = creating new)
 let pbLocks = {};        // provider locks for the current playbook
 let pbCustom = false;
+let pbPattern = '';      // raw regex carried through the form unchanged
+let pbMitre = [];        // MITRE techniques carried through the form unchanged
 
 async function toggle(el) {
   const res = await fetch(`/api/playbooks/${encodeURIComponent(el.dataset.playbook)}/toggle`, {
     method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({enabled: el.checked})
   });
-  const data = await res.json();
+  let data = {};
+  try { data = await res.json(); } catch (e) { /* non-JSON error body */ }
+  if (!res.ok) {
+    // The write failed: put the switch back and say so, instead of showing a
+    // state the file does not have.
+    el.checked = !el.checked;
+    showPageError(data.error || 'บันทึกสถานะไม่สำเร็จ — เพลย์บุ๊กยังไม่เปลี่ยน');
+    return;
+  }
   const tags = el.closest('tr').querySelectorAll('.tag');
   tags[1].textContent = data.enabled ? 'เปิด' : 'ปิด';
   tags[1].className = 'tag ' + (data.enabled ? 'on' : 'off');
+}
+
+// A non-blocking banner: the toggle failure must be visible without a modal
+// dialog that freezes the page.
+function showPageError(msg) {
+  let box = document.getElementById('page-error');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'page-error';
+    box.className = 'errors';
+    const main = document.querySelector('main');
+    main.insertBefore(box, main.firstChild);
+  }
+  box.textContent = msg;
+  clearTimeout(showPageError.timer);
+  showPageError.timer = setTimeout(() => box.remove(), 8000);
 }
 
 // ---------- chips (keywords) ----------
@@ -179,18 +206,45 @@ function addChip(text) {
   if (!text) return;
   if ([...kwChips.querySelectorAll('.chip')].some(c => c.dataset.kw === text)) return;
   const chip = document.createElement('span');
-  chip.className = 'chip'; chip.dataset.kw = text;
-  chip.innerHTML = `${text} <button onclick="this.parentElement.remove()">×</button>`;
+  chip.className = 'chip';
+  chip.dataset.kw = text;
+  chip.appendChild(document.createTextNode(text + ' '));
+  const del = document.createElement('button');
+  del.type = 'button';
+  del.textContent = '×';
+  del.addEventListener('click', () => { chip.remove(); updatePatternNote(); });
+  chip.appendChild(del);
   kwChips.insertBefore(chip, kwInput);
+  updatePatternNote();
 }
 kwInput.addEventListener('keydown', e => {
   if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addChip(kwInput.value); kwInput.value = ''; }
 });
 kwInput.addEventListener('blur', () => { addChip(kwInput.value); kwInput.value = ''; });
+// First-paint chips are rendered server-side with an inline remove handler;
+// this keeps the read-only pattern note in sync when one of them is removed.
+kwChips.addEventListener('click', e => {
+  if (e.target.tagName === 'BUTTON') setTimeout(updatePatternNote, 0);
+});
 function getKeywords() { return [...kwChips.querySelectorAll('.chip')].map(c => c.dataset.kw); }
 function setKeywords(list) {
   kwChips.querySelectorAll('.chip').forEach(c => c.remove());
   (list || []).forEach(addChip);
+  updatePatternNote();
+}
+
+// Shown when the book's condition is a raw regex and the admin has not typed a
+// keyword: the chip list is a lossy view of the condition, and adding a keyword
+// replaces it. Read-only, so a pattern cannot be edited into the chip box.
+function updatePatternNote() {
+  const box = document.getElementById('pattern-note');
+  if (!box) return;
+  if (!pbPattern || getKeywords().length) {
+    box.style.display = 'none';
+    return;
+  }
+  box.textContent = 'เงื่อนไขปัจจุบัน (pattern): ' + pbPattern + ' — การเพิ่มคำค้นหาจะแทนที่เงื่อนไขนี้';
+  box.style.display = 'block';
 }
 
 // ---------- steps: numbered list, add/remove (scales to many actions) ----------
@@ -209,11 +263,13 @@ function stepRow(act) {
   label.className = 'step-row';
   label.dataset.act = act;
   if (act === 'isolate_host') label.id = 'iso-label';
-  label.innerHTML = `
-    <span class="step-num"></span>
-    <span class="step-label">${meta.label}</span>
-    <span class="act-order"><button type="button" onclick="moveAction(this,-1)" title="เลื่อนขึ้น">↑</button><button type="button" onclick="moveAction(this,1)" title="เลื่อนลง">↓</button></span>
-    <button type="button" class="step-del" onclick="removeAction(this)" title="นำขั้นตอนออก">✕</button>`;
+  // Static markup only; the label can come from a stored payload, so it is set
+  // as text, never parsed as HTML.
+  label.innerHTML = '<span class="step-num"></span><span class="step-label"></span>' +
+    '<span class="act-order"><button type="button" onclick="moveAction(this,-1)" title="เลื่อนขึ้น">↑</button>' +
+    '<button type="button" onclick="moveAction(this,1)" title="เลื่อนลง">↓</button></span>' +
+    '<button type="button" class="step-del" onclick="removeAction(this)" title="นำขั้นตอนออก">✕</button>';
+  label.querySelector('.step-label').textContent = meta.label;
   return label;
 }
 function renderStepList(actions) {
@@ -230,8 +286,15 @@ function refreshAddSelect() {
   const sel = document.getElementById('add-step');
   const current = currentActions();
   const available = DEFAULT_ACTION_ORDER.filter(a => !current.includes(a));
-  sel.innerHTML = '<option value="">➕ เพิ่มขั้นตอน…</option>' +
-    available.map(a => `<option value="${a}">${ACT_META[a].label}</option>`).join('');
+  const first = document.createElement('option');
+  first.value = '';
+  first.textContent = '➕ เพิ่มขั้นตอน…';
+  sel.replaceChildren(first, ...available.map(a => {
+    const o = document.createElement('option');
+    o.value = a;
+    o.textContent = ACT_META[a].label;
+    return o;
+  }));
   sel.disabled = available.length === 0;
 }
 function addStep(sel) {
@@ -296,7 +359,8 @@ function syncExtras() {
 function showErrors(errs) {
   const box = document.getElementById('pb-errors');
   const list = document.getElementById('pb-errors-list');
-  list.innerHTML = (errs || []).map(e => `<li>${e}</li>`).join('');
+  // Error strings echo user input (a bad keyword, a bad IP), so they are text.
+  list.replaceChildren(...(errs || []).map(e => textEl('li', '', e)));
   box.style.display = errs && errs.length ? '' : 'none';
 }
 
@@ -319,6 +383,10 @@ async function openModal(name) {
     const p = await res.json();
     pbLocks = p.locks || {};
     pbCustom = !!p.custom;
+    // The GET payload is the truthful projection; carry the parts the form has
+    // no input for back through the save untouched.
+    pbPattern = p.pattern || '';
+    pbMitre = p.mitre || [];
     document.getElementById('f-name').value = p.name;
     document.getElementById('f-name').disabled = true;  // ชื่อเปลี่ยนไม่ได้
     document.getElementById('f-desc').value = p.description || '';
@@ -340,6 +408,7 @@ async function openModal(name) {
 
 function resetForm() {
   pbLocks = {}; pbCustom = false;
+  pbPattern = ''; pbMitre = [];
   document.getElementById('f-name').value = '';
   document.getElementById('f-desc').value = '';
   document.getElementById('f-enabled').checked = true;
@@ -364,6 +433,8 @@ function collectForm() {
     enabled: document.getElementById('f-enabled').checked,
     gate,
     keywords: getKeywords(),
+    pattern: pbPattern,
+    mitre: pbMitre,
     min_severity: Number(document.getElementById('f-minsev').value),
     not_ip: document.getElementById('f-notip').value.split('\n').map(s => s.trim()).filter(Boolean),
     block_duration: Number(document.getElementById('f-duration').value),
@@ -418,19 +489,48 @@ async function testDraft() {
   renderPreview(json);
 }
 
+function actionIcon(a) {
+  return a === 'notify' ? '🔔' : a === 'block_ip' ? '🚫' : a === 'isolate_host' ? '🛑'
+    : a === 'preserve_evidence' ? '📁' : '📝';
+}
+function gateBadge(g) {
+  const s = document.createElement('span');
+  s.className = 'tag ' + (g === 'human' ? 'human' : 'auto');
+  s.textContent = g === 'human' ? 'ต้องอนุมัติ' : 'อัตโนมัติ';
+  return s;
+}
 function renderPreview(json) {
   const box = document.getElementById('pv-box');
   const body = document.getElementById('pv-body');
-  document.getElementById('pv-alert').innerHTML =
-    `<b>ทดสอบกับ:</b> ${json.fields.title || '(ไม่มีชื่อ)'} (severity ${json.fields.severity})`;
-  const gateLbl = g => g === 'human' ? '<span class="tag human">ต้องอนุมัติ</span>' : '<span class="tag auto">อัตโนมัติ</span>';
-  let html = `<div class="pv-step"><b>ผลการจับคู่:</b> ${json.matched ? '✅ ตรงกับเงื่อนไข' : '❌ ไม่ตรง — เพลย์บุ๊กนี้จะไม่ทำงานกับ alert นี้'}</div>`;
+  const pvAlert = document.getElementById('pv-alert');
+  // The title comes from the sample alert the admin pasted: text, not HTML.
+  pvAlert.replaceChildren();
+  pvAlert.appendChild(textEl('b', '', 'ทดสอบกับ: '));
+  pvAlert.appendChild(document.createTextNode(
+    (json.fields.title || '(ไม่มีชื่อ)') + ' (severity ' + json.fields.severity + ')'));
+
+  body.replaceChildren();
+  const matchRow = textEl('div', 'pv-step');
+  matchRow.appendChild(textEl('b', '', 'ผลการจับคู่: '));
+  matchRow.appendChild(document.createTextNode(json.matched
+    ? '✅ ตรงกับเงื่อนไข'
+    : '❌ ไม่ตรง — เพลย์บุ๊กนี้จะไม่ทำงานกับ alert นี้'));
+  body.appendChild(matchRow);
+
   if (json.matched) {
     json.steps.forEach(s => {
-      html += `<div class="pv-step">${s.action === 'notify' ? '🔔' : s.action === 'block_ip' ? '🚫' : s.action === 'isolate_host' ? '🛑' : s.action === 'preserve_evidence' ? '📁' : '📝'} <b>${s.action}</b> ${gateLbl(s.gate)}<br><span style="color:#5a6b82">${s.detail}</span></div>`;
+      const row = textEl('div', 'pv-step');
+      row.appendChild(document.createTextNode(actionIcon(s.action) + ' '));
+      row.appendChild(textEl('b', '', s.action));
+      row.appendChild(document.createTextNode(' '));
+      row.appendChild(gateBadge(s.gate));
+      row.appendChild(document.createElement('br'));
+      const detail = textEl('span', '', s.detail);
+      detail.style.color = '#5a6b82';
+      row.appendChild(detail);
+      body.appendChild(row);
     });
   }
-  body.innerHTML = html;
   box.style.display = 'block';
 }
 

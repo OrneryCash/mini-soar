@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"html/template"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -139,6 +140,16 @@ func handleToggle(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	body := readJSON(r)
 	enabled := dictBool(body, "enabled", true)
-	setState(name, enabled)
+	if err := setState(name, enabled); err != nil {
+		// The old handler echoed the request body as if the write had happened.
+		// A control surface reports the observed result, not the intent. The OS
+		// error stays in the server log; the browser gets one short Thai line.
+		log.Printf("toggle %s: %v", name, err)
+		writeJSON(w, http.StatusInternalServerError, map[string]interface{}{
+			"ok": false, "name": name,
+			"error": "บันทึกสถานะไม่สำเร็จ — ไฟล์เพลย์บุ๊กเขียนไม่ได้",
+		})
+		return
+	}
 	writeJSON(w, 200, map[string]interface{}{"name": name, "enabled": enabled})
 }

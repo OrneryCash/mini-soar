@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 )
 
@@ -43,7 +44,7 @@ func runPlaybook(book *Playbook, alert map[string]interface{}, fields map[string
 		case "block_ip":
 			if gate == "human" {
 				aid := queueApproval("block_ip", step.Params, fields, alertID, name)
-				notifyApproval(fields, "ขออนุมัติ: บล็อกไอพี "+str(fields["src_ip"])+" — กรุณายืนยันบนหน้าจอ mini-SOAR", acts, alertID, name, alertID)
+				notifyApproval(fields, approvalNote("block_ip", fields), acts, alertID, name, alertID)
 				results = append(results, map[string]interface{}{"status": "pending_approval", "approval_id": aid,
 					"detail": "block_ip queued for approval (" + name + ")"})
 			} else {
@@ -53,14 +54,27 @@ func runPlaybook(book *Playbook, alert map[string]interface{}, fields map[string
 		case "isolate_host":
 			if gate == "human" {
 				aid := queueApproval("isolate_host", step.Params, fields, alertID, name)
-				notifyApproval(fields, "ขออนุมัติ: แยกโฮสต์ "+str(fields["host"])+" — มีผลกระทบต่อระบบ", acts, alertID, name, alertID)
+				notifyApproval(fields, approvalNote("isolate_host", fields), acts, alertID, name, alertID)
 				results = append(results, map[string]interface{}{"status": "pending_approval", "approval_id": aid,
 					"detail": "isolate_host queued for approval (" + name + ")"})
 			} else {
 				results = append(results, actionIsolateHost(fields, strParam(step.Params, "host_field", "host"), alertID, name))
 			}
 		case "audit":
-			results = append(results, map[string]interface{}{"status": "logged", "detail": "audit row written"})
+			// The step used to answer "audit row written" and write nothing. A
+			// step reports the row it actually inserted, or the failure.
+			detail := fmt.Sprintf("audit step: playbook %s, alert #%d", name, alertID)
+			id, err := auditInsert("actions", map[string]interface{}{
+				"ts": nowISO(), "alert_id": alertID, "playbook": name,
+				"action": "audit", "detail": detail, "status": "ok",
+			})
+			if err != nil {
+				results = append(results, map[string]interface{}{"status": "error",
+					"detail": "audit row not written: " + err.Error()})
+			} else {
+				results = append(results, map[string]interface{}{"status": "ok",
+					"detail": fmt.Sprintf("audit row #%d written (%s)", id, detail)})
+			}
 		}
 	}
 	return results

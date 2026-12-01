@@ -59,7 +59,7 @@ func handleAPISetMode(w http.ResponseWriter, r *http.Request) {
 	after := actionMode(action)
 	_, _ = auditInsert("actions", map[string]interface{}{
 		"ts": nowISO(), "alert_id": 0, "playbook": "settings", "action": "set_mode",
-		"detail": action + ": " + before + " -> " + after,
+		"detail": action + ": " + before + " -> " + after, "actor": actorFrom(r),
 	})
 	writeJSON(w, 200, map[string]interface{}{"ok": true, "action": action, "mode": after})
 }

@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>เข้าสู่ระบบ — Better Call SOAR</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: "Sarabun", "Noto Sans Thai", system-ui, sans-serif; background: #0d2b4e; color: #1a2233;
+           min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+    .card { background: #fff; border-radius: 14px; padding: 28px 30px; width: 100%; max-width: 380px;
+            box-shadow: 0 12px 40px rgba(0,0,0,.28); }
+    .logo { font-size: 22px; font-weight: 700; color: #0d2b4e; margin-bottom: 4px; }
+    .sub { font-size: 13px; color: #5a6b82; margin-bottom: 22px; }
+    label { display: block; font-weight: 600; font-size: 14px; color: #33415c; margin: 0 0 6px; }
+    input[type=text], input[type=password] {
+      width: 100%; border: 1px solid #d4dde8; border-radius: 8px; padding: 10px 12px;
+      font-size: 15px; font-family: inherit; margin-bottom: 14px;
+    }
+    input:focus { outline: 2px solid #9dc3ec; border-color: #0d2b4e; }
+    button { width: 100%; border: none; border-radius: 8px; padding: 11px 16px; font-size: 15px;
+             font-family: inherit; font-weight: 700; background: #0d2b4e; color: #fff; cursor: pointer; }
+    button:hover { background: #123a68; }
+    .error { background: #fdf0f0; border: 1px solid #f0c4c4; color: #b02a2a; border-radius: 8px;
+             padding: 10px 14px; font-size: 13px; margin-bottom: 16px; }
+  </style>
+</head>
+<body>
+  <form class="card" method="post" action="/login">
+    <div class="logo">🛡️ Better Call SOAR</div>
+    <div class="sub">เข้าสู่ระบบเพื่อจัดการเหตุการณ์ความปลอดภัย</div>
+    {{if .Error}}<div class="error">{{.Error}}</div>{{end}}
+    <label for="username">ชื่อผู้ใช้</label>
+    <input id="username" name="username" type="text" autocomplete="username" required autofocus>
+    <label for="password">รหัสผ่าน</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <input type="hidden" name="next" value="{{.Next}}">
+    <button type="submit">เข้าสู่ระบบ</button>
+  </form>
+</body>
+</html>

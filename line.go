@@ -281,6 +281,30 @@ func gatedFormat(tpl string, fields map[string]interface{}, level string) string
 	return tidyText(out)
 }
 
+// approvalNote builds the ⏳ line shown in the aggregated message. It goes
+// through the same disclosure gate as a playbook's notify template, and its
+// template carries no target field: at `minimal` the raw source IP and the
+// internal hostname must not reach the LINE group, and at `standard`/`full`
+// the message envelope already prints them where the level allows.
+//
+// The approver still gets what the decision needs — the action and (from the
+// envelope) the alert id — and the detail stays on the authenticated approvals
+// page. A host→label registry would be a separate design, not a bug fix.
+const approvalNoteTemplate = "ขออนุมัติ: {action} — เปิดหน้า \"รออนุมัติ\" เพื่อดูรายละเอียด"
+
+func approvalNote(action string, fields map[string]interface{}) string {
+	f := map[string]interface{}{}
+	for k, v := range fields {
+		f[k] = v
+	}
+	if t, ok := actionThai[action]; ok {
+		f["action"] = t
+	} else {
+		f["action"] = action
+	}
+	return gatedFormat(approvalNoteTemplate, f, disclosureLevel())
+}
+
 var thaiMonths = []string{"ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.",
 	"ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."}
 
@@ -313,8 +337,13 @@ func renderLineMessage(fields map[string]interface{}, actions []string, pending 
 	cls, lbl := sevParts(sev)
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s [ระดับ: %s] %s\n", sevEmoji[cls], lbl, str(fields["title"]))
-	if h := str(fields["host"]); h != "" {
-		fmt.Fprintf(&b, "โฮสต์: %s\n", h)
+	// Every alert-data field below consults the same gate, host included: the
+	// host was the one envelope field printed without a check, so narrowing the
+	// policy would have leaked it silently (defect 6's mechanism).
+	if allowedForDisclosure(level, "host") {
+		if h := str(fields["host"]); h != "" {
+			fmt.Fprintf(&b, "โฮสต์: %s\n", h)
+		}
 	}
 	fmt.Fprintf(&b, "เวลา: %s\n", thaiTime(time.Now()))
 	if allowedForDisclosure(level, "src_ip") {

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 )
 
 // QuietHours pauses non-critical pushes overnight.
@@ -42,22 +43,34 @@ type WazuhConfig struct {
 	APIPass string `yaml:"api_password"`
 }
 
+// AuthConfig is the human side of the credential split. Users maps a username to
+// a self-describing PBKDF2 hash (pbkdf2$sha256$<iterations>$<b64salt>$<b64key>),
+// produced by `./minisoar -hash-password`. It belongs in config.local.yaml
+// (gitignored) — config.yaml is tracked and public. InsecureDev is the course
+// demo escape hatch: it binds loopback only and refuses to start otherwise.
+type AuthConfig struct {
+	Users       map[string]string `yaml:"users"`
+	InsecureDev *bool             `yaml:"insecure_dev"`
+}
+
 type Config struct {
 	Server struct {
 		Host string `yaml:"host"`
 		Port int    `yaml:"port"`
 	} `yaml:"server"`
-	PlaybooksDir  string      `yaml:"playbooks_dir"`
-	DataDir       string      `yaml:"data_dir"`
-	EvidenceDir   string      `yaml:"evidence_dir"`
-	Line          LineConfig  `yaml:"line"`
-	Wazuh         WazuhConfig `yaml:"wazuh"`
-	Firewall      string      `yaml:"firewall_backend"`
-	BlockDefault  int         `yaml:"block_default_duration"`
-	ApprovalTO    int         `yaml:"approval_timeout_seconds"`
-	ApprovalMode  string      `yaml:"approval_timeout_action"`
-	WebhookSecret string      `yaml:"webhook_secret"`
-	DBPath        string      `yaml:"db_path"`
+	PlaybooksDir      string      `yaml:"playbooks_dir"`
+	DataDir           string      `yaml:"data_dir"`
+	EvidenceDir       string      `yaml:"evidence_dir"`
+	Line              LineConfig  `yaml:"line"`
+	Wazuh             WazuhConfig `yaml:"wazuh"`
+	Auth              AuthConfig  `yaml:"auth"`
+	Firewall          string      `yaml:"firewall_backend"`
+	BlockDefault      int         `yaml:"block_default_duration"`
+	ApprovalTO        int         `yaml:"approval_timeout_seconds"`
+	ApprovalMode      string      `yaml:"approval_timeout_action"`
+	WebhookSecret     string      `yaml:"webhook_secret"`
+	WebhookAllowCIDRs []string    `yaml:"webhook_allow_cidrs"`
+	DBPath            string      `yaml:"db_path"`
 
 	// Legacy flat keys (pre-`line:` schema). Still honoured so an existing
 	// deployment does not lose its target on upgrade.
@@ -74,6 +87,12 @@ var BASE string
 // mergeLineOverlay copies only the fields the overlay actually set, so a
 // one-line config.local.yaml does not blank the tracked policy.
 func mergeLineOverlay(dst, o *Config) {
+	if o.Server.Host != "" {
+		dst.Server.Host = o.Server.Host
+	}
+	if o.Server.Port != 0 {
+		dst.Server.Port = o.Server.Port
+	}
 	if o.Line.Enabled != nil {
 		dst.Line.Enabled = o.Line.Enabled
 	}
@@ -113,6 +132,19 @@ func mergeLineOverlay(dst, o *Config) {
 	if o.Wazuh.APIPass != "" {
 		dst.Wazuh.APIPass = o.Wazuh.APIPass
 	}
+	// Credentials and their policy live in the overlay, never the tracked file.
+	if len(o.Auth.Users) > 0 {
+		dst.Auth.Users = o.Auth.Users
+	}
+	if o.Auth.InsecureDev != nil {
+		dst.Auth.InsecureDev = o.Auth.InsecureDev
+	}
+	if o.WebhookSecret != "" {
+		dst.WebhookSecret = o.WebhookSecret
+	}
+	if len(o.WebhookAllowCIDRs) > 0 {
+		dst.WebhookAllowCIDRs = o.WebhookAllowCIDRs
+	}
 }
 
 func loadConfig() Config {
@@ -145,6 +177,17 @@ func loadConfig() Config {
 	}
 	if v := os.Getenv("WAZUH_API_PASSWORD"); v != "" {
 		c.Wazuh.APIPass = v
+	}
+	if v := os.Getenv("MINISOAR_WEBHOOK_SECRET"); v != "" {
+		c.WebhookSecret = v
+	}
+	if v := os.Getenv("MINISOAR_WEBHOOK_ALLOW_CIDRS"); v != "" {
+		c.WebhookAllowCIDRs = nil
+		for _, s := range strings.Split(v, ",") {
+			if s = strings.TrimSpace(s); s != "" {
+				c.WebhookAllowCIDRs = append(c.WebhookAllowCIDRs, s)
+			}
+		}
 	}
 
 	// Defaults

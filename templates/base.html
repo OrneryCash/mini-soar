@@ -16,11 +16,22 @@
       const mm = String(d.getMonth() + 1).padStart(2, '0');
       return `${dd}/${mm} ${t}`;
     }
-    function sevBadge(n) {
+    function sevBadgeEl(n) {
       n = Number(n) || 0;
       const cls = n >= 13 ? 'crit' : n >= 10 ? 'high' : n >= 6 ? 'med' : 'low';
       const lbl = n >= 13 ? 'วิกฤต' : n >= 10 ? 'สูง' : n >= 6 ? 'กลาง' : 'ต่ำ';
-      return `<span class="sev ${cls}">${lbl}</span>`;
+      const s = document.createElement('span');
+      s.className = 'sev ' + cls;
+      s.textContent = lbl;
+      return s;
+    }
+    // Build a cell with textContent, never innerHTML: alert fields are attacker
+    // controlled and must never be parsed as markup.
+    function textEl(tag, cls, text) {
+      const el = document.createElement(tag);
+      if (cls) el.className = cls;
+      el.textContent = text == null ? '' : String(text);
+      return el;
     }
     function convertTimes(withDate) {
       document.querySelectorAll('.time[data-ts]').forEach(td => {
@@ -152,6 +163,9 @@
       <a href="/settings" data-nav="/settings">ตั้งค่า</a>
     </nav>
     <span class="live" style="margin-left:auto"><span class="live-dot"></span>ระบบออนไลน์</span>
+    <form method="post" action="/logout" style="margin:0 0 0 4px">
+      <button class="btn btn-ghost" type="submit" style="padding:6px 12px">ออกจากระบบ</button>
+    </form>
   </header>
   <main>
     {{template "content" .}}

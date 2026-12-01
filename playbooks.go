@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"gopkg.in/yaml.v3"
 	"net"
@@ -21,7 +22,28 @@ var (
 
 func playbooksDir() string { return filepath.Join(BASE, CONFIG.PlaybooksDir) }
 
-func playbookPath(name string) string { return filepath.Join(playbooksDir(), name+".yaml") }
+var errPlaybookName = errors.New("ชื่อเพลย์บุ๊กต้องเป็นภาษาอังกฤษตัวพิมพ์เล็ก (a-z, 0-9, -, _) และต้องไม่มีอักขระ / หรือ ..")
+
+// safePlaybookPath is the one gate every playbook name passes through. A name is
+// a file name, never a path: separators and dot segments are refused before the
+// join, and the cleaned result must sit directly inside playbooksDir(). The
+// checks are deliberately redundant with customNameRe — if that regex is ever
+// relaxed, containment still holds.
+func safePlaybookPath(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || !customNameRe.MatchString(name) {
+		return "", errPlaybookName
+	}
+	if strings.ContainsAny(name, `/\`) || strings.Contains(name, "..") {
+		return "", errPlaybookName
+	}
+	dir := filepath.Clean(playbooksDir())
+	path := filepath.Clean(filepath.Join(dir, name+".yaml"))
+	if !strings.HasPrefix(path, dir+string(filepath.Separator)) {
+		return "", errPlaybookName
+	}
+	return path, nil
+}
 
 func dirSignature(dir string) string {
 	entries, err := os.ReadDir(dir)
@@ -92,7 +114,10 @@ func loadPlaybooks() []*Playbook {
 }
 
 func readBook(name string) *Playbook {
-	p := playbookPath(name)
+	p, err := safePlaybookPath(name)
+	if err != nil {
+		return nil
+	}
 	b, err := os.ReadFile(p)
 	if err != nil {
 		return nil
@@ -107,7 +132,11 @@ func readBook(name string) *Playbook {
 }
 
 func readText(name string) (string, bool) {
-	b, err := os.ReadFile(playbookPath(name))
+	p, err := safePlaybookPath(name)
+	if err != nil {
+		return "", false
+	}
+	b, err := os.ReadFile(p)
 	if err != nil {
 		return "", false
 	}
@@ -115,8 +144,13 @@ func readText(name string) (string, bool) {
 }
 
 func writeBook(name string, book *Playbook) error {
-	path := playbookPath(name)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	path, err := safePlaybookPath(name)
+	if err != nil {
+		return err
+	}
+	// The playbooks directory is the only directory this app creates. A name is a
+	// file name, so there is no nested path to create (defect: ../ escaped here).
+	if err := os.MkdirAll(playbooksDir(), 0o755); err != nil {
 		return err
 	}
 	out, err := yaml.Marshal(book)
@@ -156,13 +190,13 @@ func hasHistory(name string) bool {
 	return n > 0
 }
 
-func setState(name string, enabled bool) {
+func setState(name string, enabled bool) error {
 	book := readBook(name)
 	if book == nil {
-		return
+		return fmt.Errorf("ไม่พบเพลย์บุ๊ก %s", name)
 	}
 	book.Enabled = enabled
-	_ = writeBook(name, book)
+	return writeBook(name, book)
 }
 
 // ------------------------------------------------------------------ form
@@ -341,6 +375,26 @@ func validatePlaybookForm(data map[string]interface{}, locks *Locks) ([]string, 
 	}
 	out["keywords"] = kws
 
+	// pattern is a first-class part of the payload: the form must be able to
+	// carry a book's raw regex through a save, or a no-op edit widens the book.
+	pat := strings.TrimSpace(dictStr(data, "pattern"))
+	if pat != "" {
+		if _, err := regexp.Compile("(?i)" + pat); err != nil {
+			// A regex that does not compile would leave re == nil and the book
+			// silently matching nothing. Refuse instead of disabling it quietly.
+			errs = append(errs, "pattern ไม่ถูกต้อง (regex ใช้ไม่ได้): "+err.Error())
+		}
+	}
+	out["pattern"] = pat
+
+	mitre := []string{}
+	for _, m := range dictList(data, "mitre") {
+		if m = strings.TrimSpace(m); m != "" {
+			mitre = append(mitre, m)
+		}
+	}
+	out["mitre"] = mitre
+
 	minSev := numParam(data, "min_severity", 0)
 	if minSev < 0 || minSev > 15 {
 		errs = append(errs, "ความรุนแรงขั้นต่ำต้องเป็นตัวเลข 0–15")
@@ -407,13 +461,16 @@ func validatePlaybookForm(data map[string]interface{}, locks *Locks) ([]string, 
 
 func savePlaybookForm(name string, data map[string]interface{}) map[string]interface{} {
 	name = strings.TrimSpace(name)
+	// Containment first, and before the create/edit branch: the old code checked
+	// the name only when the book already existed, so a create could escape.
+	path, err := safePlaybookPath(name)
+	if err != nil {
+		return map[string]interface{}{"ok": false, "errors": []string{err.Error()}}
+	}
 	existing := readBook(name)
 	isCreate := existing == nil
-	if !isCreate && !customNameRe.MatchString(name) {
-		return map[string]interface{}{"ok": false, "errors": []string{"ชื่อเพลย์บุ๊กต้องเป็นภาษาอังกฤษตัวพิมพ์เล็ก (a-z, 0-9, -, _)"}}
-	}
 	if isCreate {
-		if _, err := os.Stat(playbookPath(name)); err == nil {
+		if _, err := os.Stat(path); err == nil {
 			return map[string]interface{}{"ok": false, "errors": []string{"มีเพลย์บุ๊กชื่อนี้อยู่แล้ว — กรุณาใช้ชื่ออื่น"}}
 		}
 	}
@@ -427,15 +484,34 @@ func savePlaybookForm(name string, data map[string]interface{}) map[string]inter
 	}
 
 	w := When{}
-	if kws := dictList(clean, "keywords"); len(kws) > 0 {
+	kws := dictList(clean, "keywords")
+	if len(kws) > 0 {
+		// Explicit admin intent: a keyword list wins the pattern (design §4.2
+		// rule 2). The form payload also carries the old pattern, but typing
+		// keywords is a deliberate replacement, not an accident.
 		w.Pattern = buildKeywordsPattern(kws)
 		w.Keywords = kws
+	} else {
+		w.Pattern = dictStr(clean, "pattern")
+	}
+	w.Mitre = dictList(clean, "mitre")
+	if len(w.Mitre) == 0 && existing != nil {
+		// Preserved unless the payload explicitly sent a list (rule 5): the form
+		// cannot represent a technique condition, so it must not erase one.
+		w.Mitre = existing.When.Mitre
 	}
 	if ms := numParam(clean, "min_severity", 0); ms != 0 {
 		w.MinSeverity = ms
 	}
 	if ip := dictList(clean, "not_ip"); len(ip) > 0 {
 		w.NotIP = ip
+	}
+	// Refuse exactly where the save would widen the book. keywords empty + no
+	// pattern + no mitre would make matching.go's empty-pattern rule a catch-all.
+	if w.Pattern == "" && len(w.Mitre) == 0 && existing != nil &&
+		(existing.When.Pattern != "" || len(existing.When.Mitre) > 0) {
+		return map[string]interface{}{"ok": false, "errors": []string{
+			"การบันทึกจะทำให้เพลย์บุ๊กนี้จับทุกเหตุการณ์ (ไม่มีเงื่อนไข) — ฟอร์มนี้ไม่สามารถเก็บ pattern/mitre เดิมไว้ได้ กรุณาแก้ผ่าน API หรือสร้างเพลย์บุ๊กใหม่"}}
 	}
 	book := &Playbook{
 		Name:        name,
@@ -447,6 +523,8 @@ func savePlaybookForm(name string, data map[string]interface{}) map[string]inter
 	}
 	if isCreate {
 		book.Source = "custom"
+	} else if existing != nil {
+		book.Source = existing.Source // an edit must not turn a stock book into a custom one
 	}
 	if existing != nil && existing.Locks != nil {
 		book.Locks = existing.Locks
@@ -461,11 +539,15 @@ func savePlaybookForm(name string, data map[string]interface{}) map[string]inter
 }
 
 func revertPlaybook(name string) map[string]interface{} {
+	name = strings.TrimSpace(name)
+	path, err := safePlaybookPath(name)
+	if err != nil {
+		return map[string]interface{}{"ok": false, "error": err.Error()}
+	}
 	prev, ok := historyPop(name)
 	if !ok {
 		return map[string]interface{}{"ok": false, "error": "ยังไม่มีเวอร์ชันก่อนหน้าให้ย้อนกลับ"}
 	}
-	path := playbookPath(name)
 	tmp := path + ".tmp"
 	_ = os.WriteFile(tmp, []byte(prev), 0o644)
 	_ = os.Rename(tmp, path)
@@ -477,6 +559,11 @@ func revertPlaybook(name string) map[string]interface{} {
 }
 
 func deletePlaybook(name string) map[string]interface{} {
+	name = strings.TrimSpace(name)
+	path, err := safePlaybookPath(name)
+	if err != nil {
+		return map[string]interface{}{"ok": false, "error": err.Error()}
+	}
 	book := readBook(name)
 	if book == nil {
 		return map[string]interface{}{"ok": false, "error": "ไม่พบเพลย์บุ๊ก"}
@@ -487,7 +574,7 @@ func deletePlaybook(name string) map[string]interface{} {
 	if prev, ok := readText(name); ok && prev != "" {
 		historyPush(name, prev)
 	}
-	_ = os.Remove(playbookPath(name))
+	_ = os.Remove(path)
 	return map[string]interface{}{"ok": true}
 }
 
@@ -515,6 +602,10 @@ func playbookFormPayload(book *Playbook) map[string]interface{} {
 	if keywords == nil {
 		keywords = []string{}
 	}
+	mitre := book.When.Mitre
+	if mitre == nil {
+		mitre = []string{}
+	}
 	notip := book.When.NotIP
 	if notip == nil {
 		notip = []string{}
@@ -526,6 +617,7 @@ func playbookFormPayload(book *Playbook) map[string]interface{} {
 	return map[string]interface{}{
 		"name": book.Name, "description": book.Description, "enabled": book.Enabled,
 		"gate": book.Gate, "keywords": keywords, "min_severity": book.When.MinSeverity,
+		"pattern": book.When.Pattern, "mitre": mitre,
 		"not_ip": notip, "block_duration": dur, "notify_template": tpl,
 		"actions": actions, "locks": locks, "custom": book.custom,
 	}

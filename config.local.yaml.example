@@ -22,3 +22,30 @@ line:
   # disclosure: minimal
   # severity_floor: 7
   # daily_cap: 10
+
+# ------------------------------------------------------------------ access
+# The admin UI and /api/* require a login. There is no default account: the
+# process refuses to start while auth.users is empty. Create a hash with:
+#   ./minisoar -hash-password
+# and paste the printed block below (username → PBKDF2 hash).
+auth:
+  users:
+    admin: "pbkdf2$sha256$600000$PASTE_SALT_HERE$PASTE_KEY_HERE"
+
+  # Course-demo escape hatch, NOT for a real clinic: no login, and the process
+  # binds 127.0.0.1 only (it refuses to start with any other host).
+  # insecure_dev: true
+
+# The Wazuh manager's shared secret. Generate it with:
+#   ./minisoar -gen-webhook-secret
+# which appends this key here (mode 0600) and prints the integration snippet.
+# webhook_secret: "GENERATED_SECRET"
+
+# Optional: only accept /webhook from these source addresses. Empty = any.
+# webhook_allow_cidrs:
+#   - 10.10.221.18/32
+
+# Optional: bind the clinic LAN address instead of loopback.
+# server:
+#   host: 10.10.221.26
+

@@ -120,7 +120,7 @@ func checkExpiredApprovals() []map[string]interface{} {
 	return acted
 }
 
-func approve(approvalID int64, decision bool) map[string]interface{} {
+func approve(approvalID int64, decision bool, actor string) map[string]interface{} {
 	var row apprRow
 	var sum sql.NullString
 	err := db.QueryRow("SELECT id, ts, alert_id, playbook, action, params, summary, status FROM approvals WHERE id=?", approvalID).
@@ -144,7 +144,9 @@ func approve(approvalID int64, decision bool) map[string]interface{} {
 	if decision {
 		status = "approved"
 	}
-	_, _ = db.Exec("UPDATE approvals SET status = ? WHERE id = ?", status, approvalID)
+	// The approval row is where "who approved isolating this host" belongs — not
+	// the action row that follows it.
+	_, _ = db.Exec("UPDATE approvals SET status = ?, actor = ? WHERE id = ?", status, actor, approvalID)
 	if !decision {
 		return map[string]interface{}{"status": "denied"}
 	}

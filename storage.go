@@ -60,6 +60,15 @@ CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL, ts TEX
 	if n == 0 {
 		_, _ = db.Exec("ALTER TABLE alerts ADD COLUMN siem TEXT")
 	}
+	// migration: who did it. NULL on rows written before this column existed;
+	// guarded so an existing DB upgrades once and a fresh one is created whole.
+	for _, table := range []string{"actions", "approvals"} {
+		var has int
+		_ = db.QueryRow(fmt.Sprintf("SELECT count(*) FROM pragma_table_info('%s') WHERE name='actor'", table)).Scan(&has)
+		if has == 0 {
+			_, _ = db.Exec("ALTER TABLE " + table + " ADD COLUMN actor TEXT")
+		}
+	}
 	return nil
 }
 

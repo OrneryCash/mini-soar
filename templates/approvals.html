@@ -48,22 +48,41 @@
       if (empty) empty.remove();
       const existing = new Set([...tbody.querySelectorAll('tr[id^="appr-"]')].map(r => r.id));
       rows.forEach(r => {
-        if (existing.has(`appr-${r.id}`)) return;
-        const tr = document.createElement('tr');
-        tr.id = `appr-${r.id}`;
-        tr.innerHTML = `
-          <td>${r.id}</td>
-          <td class="mono">${localTime(r.ts)}</td>
-          <td>${r.playbook}</td>
-          <td>${r.action}</td>
-          <td>${r.summary || r.params}${(r.count||1) > 1 ? ' <span class="badge">×' + r.count + '</span>' : ''}</td>
-          <td>
-            <button class="btn btn-approve" onclick="decide(${r.id}, true)">✅ อนุมัติ</button>
-            <button class="btn btn-deny" onclick="decide(${r.id}, false)">❌ ปฏิเสธ</button>
-          </td>`;
-        tbody.prepend(tr);
+        if (existing.has('appr-' + r.id)) return;
+        tbody.prepend(approvalRow(r));
       });
     } catch (e) { /* keep last state */ }
+  }
+
+  function decideButton(id, approve, label, cls) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn ' + cls;
+    b.textContent = label;
+    b.addEventListener('click', () => decide(id, approve));
+    return b;
+  }
+
+  // summary is built from the alert's own src_ip/host, so it is attacker text:
+  // it goes into textContent, never into an HTML string.
+  function approvalRow(r) {
+    const tr = document.createElement('tr');
+    tr.id = 'appr-' + r.id;
+    tr.appendChild(textEl('td', '', r.id));
+    tr.appendChild(textEl('td', 'mono', localTime(r.ts)));
+    tr.appendChild(textEl('td', '', r.playbook));
+    tr.appendChild(textEl('td', '', r.action));
+    const detail = textEl('td', '', r.summary || r.params || '');
+    if ((r.count || 1) > 1) {
+      detail.appendChild(document.createTextNode(' '));
+      detail.appendChild(textEl('span', 'badge', '×' + r.count));
+    }
+    tr.appendChild(detail);
+    const buttons = document.createElement('td');
+    buttons.appendChild(decideButton(r.id, true, '✅ อนุมัติ', 'btn-approve'));
+    buttons.appendChild(decideButton(r.id, false, '❌ ปฏิเสธ', 'btn-deny'));
+    tr.appendChild(buttons);
+    return tr;
   }
   setInterval(refreshApprovals, 3000);
 </script>

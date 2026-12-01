@@ -1,6 +1,9 @@
 # Mini-SOAR configuration
 server:
-  host: 0.0.0.0
+  # Loopback by default: the admin UI holds containment controls, so a LAN
+  # deployment must opt in deliberately (set server.host in config.local.yaml,
+  # e.g. the clinic's LAN address) — not by inheriting 0.0.0.0.
+  host: 127.0.0.1
   port: 8080
 
 # Where playbooks (YAML) live — hot-reloaded on change
@@ -47,5 +50,10 @@ block_default_duration: 600
 approval_timeout_seconds: 60
 approval_timeout_action: hold
 
-# Accept alerts from any SIEM; optional shared secret check
-webhook_secret: ""
+# Accept alerts from any SIEM. The shared secret is NOT here: this file is
+# tracked and the repo is public. Set webhook_secret in config.local.yaml
+# (gitignored) or MINISOAR_WEBHOOK_SECRET in the environment; /webhook refuses
+# every request while it is unset. Generate one with:
+#   ./minisoar -gen-webhook-secret
+# Optional second layer: webhook_allow_cidrs (config.local.yaml), e.g. the
+# Wazuh manager's /32. Empty means no source restriction.
