@@ -1,6 +1,8 @@
 # Ansible for the Better Call SOAR lab — research and design note
 
-**Date:** 2026-12-08 · **Controller:** macOS, ansible-core 2.21.7, Python 3.13.12
+**Date:** 2026-12-08 · **Controller:** `soar` (10.10.221.26) — ansible-core 2.20.1 on Python 3.14.
+The Mac is only the development machine (ansible-core 2.21.7 / Python 3.13.12); the plays run
+from inside the lab. Setup for that controller is in `README.md`.
 **Evidence:** every number below is from `reports/audit-20261208-0913.md`, produced by
 `ansible-playbook audit.yml` against the four live hosts. Nothing was changed on any host.
 

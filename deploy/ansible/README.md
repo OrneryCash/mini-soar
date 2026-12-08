@@ -54,6 +54,58 @@ the live VM, in the order they will stop a run:
   has no `-config` flag. The play asserts this and fails with instructions; it
   never writes a secret.
 
+## Controller inside the lab (soar)
+
+The Mac is the development machine; the controller that runs these plays is
+`soar` (10.10.221.26), the same VM that runs the app. Everything below is the
+one-time setup, already done on the current VM.
+
+1. **Install ansible-core (2.20.1 from Ubuntu 26.04).**
+   ```bash
+   sudo apt-get install -y --no-install-recommends ansible-core
+   ```
+   `soar` sits behind the campus captive portal: outbound HTTPS returns the
+   login page, so `apt-get` fails with `File has unexpected size ... Mirror sync
+   in progress?`. When that happens, collect the three packages on a connected
+   machine and install them offline:
+   ```bash
+   # on the host (index is local, no download):
+   apt-get install -y --no-install-recommends --print-uris ansible-core
+   #   python3-resolvelib, python3-dnspython, ansible-core
+   # on the connected machine: fetch those URLs, then
+   scp *.deb soar:/tmp/ && ssh soar 'sudo dpkg -i /tmp/*.deb'
+   ```
+2. **Give the controller its own key.**
+   ```bash
+   ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519_deploy -C soar-ansible-controller
+   ln -sfn ~/.ssh/id_ed25519_deploy ~/.ssh/id_ed25519_lab   # the inventory's path
+   ```
+   Append `~/.ssh/id_ed25519_deploy.pub` to `authorized_keys` of the login user
+   on every managed host (wazuh, shuffle, end-host2 — and soar itself, because
+   the play reaches it over loopback SSH).
+3. **Copy this directory** to `~/deploy/ansible` on the controller.
+4. **Verify.**
+   ```bash
+   cd ~/deploy/ansible
+   ansible-inventory --graph        # 4 hosts, 4 groups
+   ansible all -m ping              # 4x SUCCESS
+   ansible-playbook audit.yml       # read-only, writes reports/
+   ```
+
+Measured on 2026-12-08 from `soar`: `ansible-core 2.20.1`, `ping` SUCCESS on
+`soar`, `wazuh`, `shuffle`, `end-host2`; `audit.yml` completed with
+`failed=0` on all four.
+
+Two caveats:
+
+- **`end-host1` (10.10.221.22, Wazuh agent 001) is not in the inventory.** It is
+  enrolled in the manager, but the lab key is not in its `authorized_keys` and
+  no password for it is on file. Add it once a credential exists.
+- **The controller key is a credential.** Anyone who can read
+  `~/.ssh/id_ed25519_deploy` on `soar` can log in to the other three hosts as
+  their login users. Keep `soar` access limited, and rotate that key when the
+  course ends.
+
 ## Run
 
 ```bash

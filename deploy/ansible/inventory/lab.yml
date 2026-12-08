@@ -4,7 +4,11 @@
 all:
   vars:
     # One lab key for every host, installed by ~/.hermes/secrets/install-key.sh.
+    # On the soar controller this filename is a symlink to the deploy key it
+    # generated for itself, so the same inventory works from either machine.
     ansible_ssh_private_key_file: ~/.ssh/id_ed25519_lab
+    # First contact with a host must not block a non-interactive run.
+    ansible_ssh_common_args: -o StrictHostKeyChecking=accept-new
     # Ubuntu 26.04 ships Python 3.14; auto_silent keeps the warning out of the
     # transcript while still discovering the right interpreter.
     ansible_python_interpreter: /usr/bin/python3
@@ -32,6 +36,9 @@ all:
         end-host2:
           ansible_host: 10.10.221.29
           ansible_user: end-host2
+        # end-host1 (10.10.221.22, agent 001) is enrolled in Wazuh but has no
+        # SSH credential in this lab: the lab key is not in its authorized_keys
+        # and no password is on file. Add it here once that is provisioned.
 
     # Everything Ansible may read. Used by audit.yml.
     lab:
