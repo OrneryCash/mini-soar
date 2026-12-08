@@ -1,4 +1,11 @@
 ---
+# Handlers run at the end of the play, which would be AFTER every assertion
+# below — verification would inspect the process that is still running the old
+# binary. Flush first, so a deploy that failed to start is caught here instead
+# of being reported green.
+- name: Apply the pending restart before verifying
+  ansible.builtin.meta: flush_handlers
+
 # Assertions on observed state, not on what the play believes it did.
 - name: Collect service facts
   ansible.builtin.service_facts:
