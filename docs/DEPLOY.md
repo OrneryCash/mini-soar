@@ -21,7 +21,7 @@ mini-soar-<rev>-linux-amd64/
 ├── static/                      CSS + client JS — must sit beside the binary
 ├── playbooks/                   seed playbooks (the UI edits these in place)
 ├── ansi/                        inventory + playbooks for the ansible responder
-├── endpoint/minisoar-act        the endpoint wrapper (ssh/ansible responder)
+├── endpoint/minisoar-act        the endpoint wrapper (ansible responder)
 ├── minisoar.service             systemd unit (hardened)
 └── DEPLOY.md                    this file
 ```
@@ -195,8 +195,8 @@ What the responder can do:
 
 | Action | ansible responder | Notes |
 |---|---|---|
-| `block_ip` | **yes** | IPv4, 60 s – 24 h, enforced with an nftables set that expires by itself |
-| `isolate_host` | no | needs the endpoint allowlist of manager/controller — use the Wazuh AR script |
+| `block_ip` | **yes** | IPv4, 60 s – 24 h, nftables set element that expires by itself |
+| `isolate_host` | **yes** | nftables chains; the allowlist + live SSH peers stay reachable, and a systemd timer undoes it after `isolate_ttl_seconds` (default 1800) |
 
 The guardrails live on the endpoint: the allowlist cannot be blocked, the TTL is
 capped, and sudo is limited to the wrapper — an alert can choose an IP and a
