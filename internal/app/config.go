@@ -181,17 +181,23 @@ func mergeLineOverlay(dst, o *Config) {
 	}
 }
 
-func loadConfig() Config {
+func loadConfig() (Config, error) {
 	var c Config
 	if b, err := os.ReadFile(filepath.Join(BASE, "config.yaml")); err == nil {
-		_ = yaml.Unmarshal(b, &c)
+		if err := yaml.Unmarshal(b, &c); err != nil {
+			return Config{}, fmt.Errorf("config.yaml: %w", err)
+		}
 	}
-	// Per-site overlay: gitignored, holds the credential + target.
+	// Per-site overlay: gitignored, holds the credentials. A parse error here
+	// used to be skipped silently, which started the process on defaults — empty
+	// auth.users, no webhook secret, responder simulated. That is fail-open on
+	// the security-relevant file, so it now refuses to start.
 	if b, err := os.ReadFile(filepath.Join(BASE, "config.local.yaml")); err == nil {
 		var o Config
-		if yaml.Unmarshal(b, &o) == nil {
-			mergeLineOverlay(&c, &o)
+		if err := yaml.Unmarshal(b, &o); err != nil {
+			return Config{}, fmt.Errorf("config.local.yaml: %w — refusing to start on defaults (auth, webhook secret and responder would silently be empty)", err)
 		}
+		mergeLineOverlay(&c, &o)
 	}
 	// Environment wins over both — useful for containers and CI.
 	if v := os.Getenv("LINE_CHANNEL_TOKEN"); v != "" {
@@ -278,7 +284,7 @@ func loadConfig() Config {
 	}
 	c.LineToken = c.Line.ChannelToken
 	c.LineTarget = c.Line.TargetID
-	return c
+	return c, nil
 }
 
 var CONFIG Config

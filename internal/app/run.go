@@ -150,7 +150,11 @@ func Main() {
 		return
 	}
 
-	CONFIG = loadConfig()
+	var cfgErr error
+	CONFIG, cfgErr = loadConfig()
+	if cfgErr != nil {
+		log.Fatalf("%v", cfgErr)
+	}
 
 	if *genSecretFlag {
 		runGenWebhookSecret(&CONFIG)
