@@ -1,0 +1,43 @@
+## {{ inventory_hostname }} — {{ ansible_host | default('unresolved') }}
+
+**{{ ansible_distribution }} {{ ansible_distribution_version }}** ·
+{{ ansible_processor_vcpus }} vCPU · {{ ansible_memtotal_mb }} MB RAM ·
+role group: `{% for g in group_names if g not in ['all', 'lab'] %}{{ g }}{% if not loop.last %}, {% endif %}{% endfor %}`
+
+```text
+{{ audit_base.stdout | trim }}
+```
+
+{% if 'minisoar' in group_names %}
+### mini-SOAR host
+
+```text
+{{ audit_minisoar.stdout | trim }}
+```
+
+{% endif %}
+{% if inventory_hostname == 'wazuh' %}
+### Wazuh manager host
+
+```text
+{{ audit_wazuh.stdout | trim }}
+```
+
+{% endif %}
+{% if inventory_hostname == 'shuffle' %}
+### Shuffle host
+
+```text
+{{ audit_shuffle.stdout | trim }}
+```
+
+{% endif %}
+{% if 'endhosts' in group_names %}
+### Monitored endpoint
+
+```text
+{{ audit_endhost.stdout | trim }}
+```
+
+{% endif %}
+

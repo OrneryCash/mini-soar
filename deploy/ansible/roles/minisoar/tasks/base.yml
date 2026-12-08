@@ -1,0 +1,56 @@
+---
+# Everything the host needs before a build can happen. Idempotent: the second
+# run must report changed=0.
+- name: Install build and runtime packages
+  ansible.builtin.apt:
+    name: "{{ minisoar_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Ensure the service account exists
+  ansible.builtin.user:
+    name: "{{ minisoar_user }}"
+    group: "{{ minisoar_group }}"
+    system: true
+    create_home: true
+    state: present
+
+- name: Ensure the runtime directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ minisoar_user }}"
+    group: "{{ minisoar_group }}"
+    mode: "0750"
+  loop:
+    - "{{ minisoar_dir }}/data"
+    - "{{ minisoar_dir }}/evidence"
+    - "{{ minisoar_dir }}/playbooks"
+
+- name: Check for a Go toolchain
+  ansible.builtin.stat:
+    path: "{{ minisoar_go_root }}/bin/go"
+  register: minisoar_go_bin
+
+- name: Read the installed Go version
+  ansible.builtin.command:
+    cmd: "{{ minisoar_go_root }}/bin/go version"
+  register: minisoar_go_version_out
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: minisoar_go_bin.stat.exists
+
+- name: Fail when the toolchain is missing or the wrong version
+  ansible.builtin.assert:
+    that:
+      - minisoar_go_bin.stat.exists
+      - ("go" ~ minisoar_go_version) in (minisoar_go_version_out.stdout | default(""))
+    fail_msg: >-
+      Go {{ minisoar_go_version }} is not at {{ minisoar_go_root }}. Install it
+      once by hand (tarball from go.dev, unpacked into /usr/local) and re-run.
+      The role deliberately does not download a toolchain by default: a host
+      that audits alerts should not pull a compiler off the internet on every
+      deploy.
+    success_msg: "Go {{ minisoar_go_version }} present"

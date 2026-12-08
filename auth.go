@@ -596,8 +596,8 @@ func runHashPassword(user string) {
 var webhookSecretLineRe = regexp.MustCompile(`(?m)^\s*webhook_secret\s*:`)
 
 // runGenWebhookSecret generates a 32-byte secret, appends it to config.local.yaml
-// (0600) and prints the Wazuh integration snippet. It refuses to overwrite an
-// existing secret rather than silently rotating one the manager still uses.
+// (0600) and prints the connection examples. It refuses to overwrite an existing
+// secret rather than silently rotating one the sender still uses.
 func runGenWebhookSecret(cfg *Config) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
@@ -623,8 +623,25 @@ func runGenWebhookSecret(cfg *Config) {
 	if cfg.Server.Port == 0 {
 		host = fmt.Sprintf("%s:8080", listenHost(cfg))
 	}
-	fmt.Printf("# เขียนลง %s แล้ว (สิทธิ์ 0600) — Wazuh manager ต้องส่ง header นี้:\n", path)
-	fmt.Printf("#   X-Mini-SOAR-Secret: %s\n", secret)
-	fmt.Printf("<integration>\n  <name>custom-minisoar</name>\n  <hook_url>http://%s/webhook</hook_url>\n  <alert_format>json</alert_format>\n  <options>X-Mini-SOAR-Secret=%s</options>\n</integration>\n", host, secret)
-	fmt.Printf("# สคริปต์ custom-minisoar ต้องส่ง header X-Mini-SOAR-Secret ตามค่าข้างต้น\n")
+	fmt.Print(webhookSecretText(path, host, secret))
+}
+
+// webhookSecretText is the printed half, kept separate so a test can assert the
+// order of the examples without capturing stdout.
+//
+// The generic HTTP example comes first on purpose: Wazuh is one supported sender,
+// not the product's identity.
+func webhookSecretText(path, host, secret string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# เขียนลง %s แล้ว (สิทธิ์ 0600) — ทุก SIEM ส่ง header นี้:\n", path)
+	fmt.Fprintf(&b, "#   X-Mini-SOAR-Secret: %s\n", secret)
+	b.WriteString("#\n# ตัวอย่างทั่วไป (curl):\n")
+	fmt.Fprintf(&b, "#   curl -X POST http://%s/webhook \\\n", host)
+	b.WriteString("#     -H 'Content-Type: application/json' \\\n")
+	fmt.Fprintf(&b, "#     -H 'X-Mini-SOAR-Secret: %s' \\\n", secret)
+	b.WriteString("#     -d '{\"title\":\"example alert\",\"severity\":8,\"host\":\"end-host1\",\"src_ip\":\"203.0.113.10\"}'\n")
+	b.WriteString("#\n# ตัวอย่างที่ 1 — Wazuh (ossec.conf):\n")
+	fmt.Fprintf(&b, "<integration>\n  <name>custom-minisoar</name>\n  <hook_url>http://%s/webhook</hook_url>\n  <alert_format>json</alert_format>\n  <options>X-Mini-SOAR-Secret=%s</options>\n</integration>\n", host, secret)
+	b.WriteString("# ตัวอย่างที่ 2 — SIEM อื่น: ส่ง JSON เข้า /webhook พร้อม header เดียวกัน (ดู fields.go สำหรับชื่อฟิลด์ที่รองรับ)\n")
+	return b.String()
 }

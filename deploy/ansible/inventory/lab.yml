@@ -1,0 +1,41 @@
+# Inventory — one group per role, not per host, so a clinic and the lab run the
+# same play. Secrets never live here: config.local.yaml is provisioned on the
+# host by the operator and the play only checks it.
+all:
+  vars:
+    # One lab key for every host, installed by ~/.hermes/secrets/install-key.sh.
+    ansible_ssh_private_key_file: ~/.ssh/id_ed25519_lab
+    # Ubuntu 26.04 ships Python 3.14; auto_silent keeps the warning out of the
+    # transcript while still discovering the right interpreter.
+    ansible_python_interpreter: /usr/bin/python3
+  children:
+    # Hosts that run mini-SOAR. Today: the lab VM.
+    minisoar:
+      hosts:
+        soar:
+          ansible_host: 10.10.221.26
+          ansible_user: mini-soar
+
+    # The rest of the lab stack. site.yml does not target these; audit.yml does.
+    lab_services:
+      hosts:
+        wazuh:
+          ansible_host: 10.10.221.18
+          ansible_user: wazuh
+        shuffle:
+          ansible_host: 10.10.221.20
+          ansible_user: shuffle
+
+    # Monitored endpoints. The Wazuh agent is the thing Ansible should own here.
+    endhosts:
+      hosts:
+        end-host2:
+          ansible_host: 10.10.221.29
+          ansible_user: end-host2
+
+    # Everything Ansible may read. Used by audit.yml.
+    lab:
+      children:
+        minisoar:
+        lab_services:
+        endhosts:

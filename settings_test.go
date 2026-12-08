@@ -200,7 +200,7 @@ func TestSettingsPageRenders(t *testing.T) {
 		t.Fatalf("status %d", rr.Code)
 	}
 	body := rr.Body.String()
-	for _, want := range []string{"isolate_host", "block_ip", "โหมดจำลองทั้งหมด", "Wazuh API"} {
+	for _, want := range []string{"isolate_host", "block_ip", "โหมดจำลองทั้งหมด", "สถานะผู้ตอบสนอง"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("settings page is missing %q", want)
 		}

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"gopkg.in/yaml.v3"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -53,24 +55,38 @@ type AuthConfig struct {
 	InsecureDev *bool             `yaml:"insecure_dev"`
 }
 
+// AnsibleConfig is one possible real responder (the executor itself is a later
+// stage). Health only needs to know where the binary, inventory and playbooks are.
+type AnsibleConfig struct {
+	Binary      string `yaml:"binary"`
+	Inventory   string `yaml:"inventory"`
+	PlaybookDir string `yaml:"playbook_dir"`
+	TimeoutSecs int    `yaml:"timeout_seconds"`
+	MaxParallel int    `yaml:"max_parallel"`
+}
+
 type Config struct {
 	Server struct {
 		Host string `yaml:"host"`
 		Port int    `yaml:"port"`
 	} `yaml:"server"`
-	PlaybooksDir      string      `yaml:"playbooks_dir"`
-	DataDir           string      `yaml:"data_dir"`
-	EvidenceDir       string      `yaml:"evidence_dir"`
-	Line              LineConfig  `yaml:"line"`
-	Wazuh             WazuhConfig `yaml:"wazuh"`
-	Auth              AuthConfig  `yaml:"auth"`
-	Firewall          string      `yaml:"firewall_backend"`
-	BlockDefault      int         `yaml:"block_default_duration"`
-	ApprovalTO        int         `yaml:"approval_timeout_seconds"`
-	ApprovalMode      string      `yaml:"approval_timeout_action"`
-	WebhookSecret     string      `yaml:"webhook_secret"`
-	WebhookAllowCIDRs []string    `yaml:"webhook_allow_cidrs"`
-	DBPath            string      `yaml:"db_path"`
+	PlaybooksDir string        `yaml:"playbooks_dir"`
+	DataDir      string        `yaml:"data_dir"`
+	EvidenceDir  string        `yaml:"evidence_dir"`
+	Line         LineConfig    `yaml:"line"`
+	Wazuh        WazuhConfig   `yaml:"wazuh"`
+	Ansible      AnsibleConfig `yaml:"ansible"`
+	Auth         AuthConfig    `yaml:"auth"`
+	// Responder names the real executor: simulated | wazuh | ansible. Empty is
+	// meaningful — it means "derive", so the tracked config.yaml must never set it.
+	Responder         string   `yaml:"responder"`
+	Firewall          string   `yaml:"firewall_backend"`
+	BlockDefault      int      `yaml:"block_default_duration"`
+	ApprovalTO        int      `yaml:"approval_timeout_seconds"`
+	ApprovalMode      string   `yaml:"approval_timeout_action"`
+	WebhookSecret     string   `yaml:"webhook_secret"`
+	WebhookAllowCIDRs []string `yaml:"webhook_allow_cidrs"`
+	DBPath            string   `yaml:"db_path"`
 
 	// Legacy flat keys (pre-`line:` schema). Still honoured so an existing
 	// deployment does not lose its target on upgrade.
@@ -132,6 +148,24 @@ func mergeLineOverlay(dst, o *Config) {
 	if o.Wazuh.APIPass != "" {
 		dst.Wazuh.APIPass = o.Wazuh.APIPass
 	}
+	if o.Responder != "" {
+		dst.Responder = o.Responder
+	}
+	if o.Ansible.Binary != "" {
+		dst.Ansible.Binary = o.Ansible.Binary
+	}
+	if o.Ansible.Inventory != "" {
+		dst.Ansible.Inventory = o.Ansible.Inventory
+	}
+	if o.Ansible.PlaybookDir != "" {
+		dst.Ansible.PlaybookDir = o.Ansible.PlaybookDir
+	}
+	if o.Ansible.TimeoutSecs != 0 {
+		dst.Ansible.TimeoutSecs = o.Ansible.TimeoutSecs
+	}
+	if o.Ansible.MaxParallel != 0 {
+		dst.Ansible.MaxParallel = o.Ansible.MaxParallel
+	}
 	// Credentials and their policy live in the overlay, never the tracked file.
 	if len(o.Auth.Users) > 0 {
 		dst.Auth.Users = o.Auth.Users
@@ -177,6 +211,9 @@ func loadConfig() Config {
 	}
 	if v := os.Getenv("WAZUH_API_PASSWORD"); v != "" {
 		c.Wazuh.APIPass = v
+	}
+	if v := os.Getenv("MINISOAR_RESPONDER"); v != "" {
+		c.Responder = v
 	}
 	if v := os.Getenv("MINISOAR_WEBHOOK_SECRET"); v != "" {
 		c.WebhookSecret = v
@@ -277,4 +314,55 @@ func sevParts(n int64) (string, string) {
 	default:
 		return "low", "ต่ำ"
 	}
+}
+
+// responderChoice resolves which real executor this process uses.
+//
+// Compatibility guarantee for the deployed VM: `responder` is absent there, and its
+// config.local.yaml carries wazuh.*, so it derives "wazuh" and behaves exactly as
+// before. Ansible is never inferred; only an explicit key selects it. A typo must
+// refuse to start rather than silently pick a backend.
+func responderChoice(c *Config) (name, source string, err error) {
+	if v := strings.TrimSpace(c.Responder); v != "" {
+		n := strings.ToLower(v)
+		switch n {
+		case "simulated", "wazuh", "ansible":
+		default:
+			return "", "", fmt.Errorf("responder %q ไม่ถูกต้อง — ใช้ได้เฉพาะ simulated | wazuh | ansible", c.Responder)
+		}
+		if n == "wazuh" && strings.TrimSpace(c.Wazuh.APIURL) == "" {
+			return "", "", fmt.Errorf("responder: wazuh แต่ wazuh.api_url ว่าง — ตั้ง API URL หรือเปลี่ยนเป็น simulated")
+		}
+		return n, "explicit", nil
+	}
+	if strings.TrimSpace(c.Wazuh.APIURL) != "" {
+		return "wazuh", "derived from wazuh.api_url", nil
+	}
+	return "simulated", "default", nil
+}
+
+// deprecationWarnings names config keys that are accepted but no longer acted on.
+// firewall_backend defaults to "simulated", so only a non-default value is worth a
+// warning; the default is harmless and silent.
+func deprecationWarnings(c *Config) []string {
+	var out []string
+	if c.Firewall != "" && c.Firewall != "simulated" {
+		out = append(out, "firewall_backend="+c.Firewall+" ถูกเลิกใช้และไม่ถูกอ่านแล้ว — ใช้ responder: แทน")
+	}
+	return out
+}
+
+// selectResponder validates the choice, installs the adapter and logs both the
+// decision and its source, so an operator can see why a backend was picked.
+func selectResponder(c *Config) error {
+	name, source, err := responderChoice(c)
+	if err != nil {
+		return err
+	}
+	activeResponder = responderFor(name)
+	log.Printf("responder: %s (source: %s)", name, source)
+	for _, w := range deprecationWarnings(c) {
+		log.Printf("⚠️ %s", w)
+	}
+	return nil
 }

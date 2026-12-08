@@ -1,0 +1,9 @@
+---
+# One handler, one restart, at the end of the play. Restarting per task would
+# log the admin out mid-deploy and can leave the service down if a later task
+# fails.
+- name: Restart minisoar
+  ansible.builtin.systemd:
+    name: minisoar
+    state: restarted
+    daemon_reload: true

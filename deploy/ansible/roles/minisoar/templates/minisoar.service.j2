@@ -1,0 +1,34 @@
+[Unit]
+Description=mini-SOAR (Better Call SOAR) — alert triage for Thai clinics
+Documentation=file://{{ minisoar_dir }}/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{ minisoar_user }}
+Group={{ minisoar_group }}
+WorkingDirectory={{ minisoar_dir }}
+ExecStart={{ minisoar_binary }} -config {{ minisoar_config }}
+Restart=on-failure
+RestartSec=3
+
+# Hardening: the process may only write where it actually needs to.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ReadWritePaths={{ minisoar_dir }}/data {{ minisoar_dir }}/evidence {{ minisoar_dir }}/playbooks
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+# Logs go to the journal, which is what the lab collects.
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=minisoar
+
+[Install]
+WantedBy=multi-user.target

@@ -142,7 +142,7 @@ func main() {
 
 	hashPasswordFlag := flag.Bool("hash-password", false, "อ่านรหัสผ่านจาก stdin แล้วพิมพ์บรรทัด auth.users สำหรับ config.local.yaml")
 	userFlag := flag.String("user", "admin", "ชื่อผู้ใช้ที่ผูกกับรหัสผ่านสำหรับ -hash-password")
-	genSecretFlag := flag.Bool("gen-webhook-secret", false, "สร้าง webhook secret ลง config.local.yaml (0600) และพิมพ์ตัวอย่าง Wazuh integration")
+	genSecretFlag := flag.Bool("gen-webhook-secret", false, "สร้าง webhook secret ลง config.local.yaml (0600) และพิมพ์ตัวอย่างการเชื่อมต่อ")
 	flag.Parse()
 
 	if *hashPasswordFlag {
@@ -155,6 +155,12 @@ func main() {
 	if *genSecretFlag {
 		runGenWebhookSecret(&CONFIG)
 		return
+	}
+
+	// Which real executor this process uses. Absent `responder` derives from
+	// wazuh.api_url, which is what keeps the deployed VM's behaviour unchanged.
+	if err := selectResponder(&CONFIG); err != nil {
+		log.Fatalf("config: %v", err)
 	}
 
 	// Fail closed before anything binds a port. An empty auth.users map is a

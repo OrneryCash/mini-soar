@@ -1,0 +1,143 @@
+---
+- name: Read local modifications in the checkout  # noqa: command-instead-of-module
+  ansible.builtin.command:
+    cmd: "git -C {{ minisoar_dir }} status --porcelain --untracked-files=no"
+  register: minisoar_git_status
+  changed_when: false
+  failed_when: false
+  # Read-only oracle: it must also run under --check, otherwise the guard below
+  # evaluates an empty result and passes on a dirty tree.
+  check_mode: false
+
+# The nine damaged playbooks on the lab VM are exactly this case: tracked files
+# edited in place. The role must stop, not overwrite them.
+- name: Stop when tracked files have local changes
+  ansible.builtin.assert:
+    that:
+      - minisoar_git_status.rc != 0 or (minisoar_git_status.stdout | trim) == ""
+    fail_msg: >-
+      {{ minisoar_dir }} has uncommitted changes to tracked files:
+      {{ minisoar_git_status.stdout_lines | default([]) | join('; ') }}.
+      The role will not discard them. Commit, revert, or back them up and set
+      minisoar_allow_dirty=true for one run.
+    success_msg: "Checkout has no tracked modifications"
+  when: not minisoar_allow_dirty | bool
+
+- name: Fetch the pinned revision
+  ansible.builtin.git:
+    repo: "{{ minisoar_repo }}"
+    dest: "{{ minisoar_dir }}"
+    version: "{{ minisoar_ref }}"
+    # force=false: never throw away local work even when allow_dirty is set.
+    force: false
+    update: true
+  register: minisoar_checkout
+
+- name: Read the checked-out revision  # noqa: command-instead-of-module
+  ansible.builtin.command:
+    cmd: "git -C {{ minisoar_dir }} rev-parse HEAD"
+  register: minisoar_rev
+  changed_when: false
+  check_mode: false
+
+- name: Read the build stamp
+  ansible.builtin.slurp:
+    src: "{{ minisoar_build_stamp }}"
+  register: minisoar_stamp
+  failed_when: false
+  changed_when: false
+
+# The stamp is what makes a git+build play idempotent: without it every run
+# would rebuild, restart, and log the admin out.
+- name: Decide whether a rebuild is needed
+  ansible.builtin.set_fact:
+    minisoar_need_build: >-
+      {{ (minisoar_stamp.content is not defined)
+         or ((minisoar_stamp.content | b64decode | trim) != minisoar_rev.stdout) }}
+
+- name: Build the binary
+  ansible.builtin.command:
+    cmd: "{{ minisoar_go_root }}/bin/go build -o {{ minisoar_binary }}.new ."
+    chdir: "{{ minisoar_dir }}"
+  environment:
+    CGO_ENABLED: "1"
+    PATH: "{{ minisoar_go_root }}/bin:/usr/local/bin:/usr/bin:/bin"
+  when: minisoar_need_build | bool
+  register: minisoar_build
+  changed_when: minisoar_build.rc == 0
+
+- name: Keep the previous binary for rollback  # noqa: no-handler
+  ansible.builtin.command:
+    cmd: "cp -f {{ minisoar_binary }} {{ minisoar_prev_binary }}"
+  when: minisoar_build is changed
+  failed_when: false
+  changed_when: false
+
+- name: Promote the new binary  # noqa: no-handler
+  ansible.builtin.command:
+    cmd: "mv -f {{ minisoar_binary }}.new {{ minisoar_binary }}"
+  when: minisoar_build is changed
+  changed_when: true
+  notify: Restart minisoar
+
+- name: Record the built revision  # noqa: no-handler
+  ansible.builtin.copy:
+    content: "{{ minisoar_rev.stdout }}\n"
+    dest: "{{ minisoar_build_stamp }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: minisoar_build is changed
+
+- name: Install the systemd unit
+  ansible.builtin.template:
+    src: minisoar.service.j2
+    dest: /etc/systemd/system/minisoar.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart minisoar
+
+- name: Enable and start the service
+  ansible.builtin.systemd:
+    name: minisoar
+    enabled: true
+    state: started
+    daemon_reload: true
+
+# Config contract: the play proves the operator provisioned it, and never
+# reads or writes a secret itself.
+- name: Inspect the operator-provisioned config
+  ansible.builtin.stat:
+    path: "{{ minisoar_config }}"
+  register: minisoar_config_stat
+
+- name: Fail closed when the config is missing or too permissive
+  ansible.builtin.assert:
+    that:
+      - minisoar_config_stat.stat.exists
+      - minisoar_config_stat.stat.mode == '0600'
+      - minisoar_config_stat.stat.pw_name == minisoar_user
+    fail_msg: >-
+      {{ minisoar_config }} must exist, be owned by {{ minisoar_user }} and be
+      mode 0600. Provision it once by hand: auth.users (hash from
+      ./minisoar -hash-password), webhook_secret (./minisoar -gen-webhook-secret)
+      and server.host. Without auth.users the build refuses to start.
+    success_msg: "config.local.yaml present, 0600, owned by {{ minisoar_user }}"
+
+- name: Confirm an account block exists (key name only, never the value)
+  ansible.builtin.command:
+    cmd: "grep -q '^auth:' {{ minisoar_config }}"
+  register: minisoar_auth_gate
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Fail closed when no account is configured
+  ansible.builtin.assert:
+    that:
+      - minisoar_auth_gate.rc == 0
+    fail_msg: >-
+      {{ minisoar_config }} has no auth: block, so the fail-closed build will
+      exit at startup. Add auth.users before deploying.
+    success_msg: "auth block present"

@@ -69,6 +69,13 @@ CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL, ts TEX
 			_, _ = db.Exec("ALTER TABLE " + table + " ADD COLUMN actor TEXT")
 		}
 	}
+	// migration: which executor actually ran. backend is the legacy
+	// firewall_backend column and stays NULL on new rows.
+	var hasResponder int
+	_ = db.QueryRow("SELECT count(*) FROM pragma_table_info('blocks') WHERE name='responder'").Scan(&hasResponder)
+	if hasResponder == 0 {
+		_, _ = db.Exec("ALTER TABLE blocks ADD COLUMN responder TEXT")
+	}
 	return nil
 }
 

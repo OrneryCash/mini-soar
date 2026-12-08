@@ -1,0 +1,2 @@
+# Audit output is generated from live hosts; keep it out of the tree.
+reports/

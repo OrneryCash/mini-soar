@@ -7,13 +7,16 @@ import (
 
 // SettingsView is what /settings renders.
 type SettingsView struct {
-	Actions   []ActionState
-	RealCount int
-	RealList  string
-	WazuhOK   bool
-	WazuhMsg  string
-	ModeSim   string
-	ModeReal  string
+	Actions        []ActionState
+	RealCount      int
+	RealList       string
+	ResponderName  string
+	ResponderLabel string
+	ResponderOK    bool
+	ResponderMsg   string
+	ResponderAbout string
+	ModeSim        string
+	ModeReal       string
 }
 
 func handleSettingsPage(w http.ResponseWriter, r *http.Request) {
@@ -24,15 +27,18 @@ func handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 			names = append(names, s.Name)
 		}
 	}
-	ok, msg := wazuhHealth()
+	ok, msg := activeResponder.Health()
 	render(w, "settings", SettingsView{
-		Actions:   st,
-		RealCount: len(names),
-		RealList:  strings.Join(names, ", "),
-		WazuhOK:   ok,
-		WazuhMsg:  msg,
-		ModeSim:   modeSimulate,
-		ModeReal:  modeReal,
+		Actions:        st,
+		RealCount:      len(names),
+		RealList:       strings.Join(names, ", "),
+		ResponderName:  activeResponder.Name(),
+		ResponderLabel: activeResponder.Label(),
+		ResponderOK:    ok,
+		ResponderMsg:   msg,
+		ResponderAbout: activeResponder.About(),
+		ModeSim:        modeSimulate,
+		ModeReal:       modeReal,
 	})
 }
 

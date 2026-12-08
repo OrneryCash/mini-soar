@@ -1,0 +1,34 @@
+# Non-secret knobs only. Anything secret belongs in config.local.yaml on the
+# host, provisioned once by the operator — the play never writes it.
+minisoar_dir: /opt/minisoar
+minisoar_repo: https://github.com/OrneryCash/mini-soar.git
+# Pin a commit for a clinic; `main` is convenient in the lab and unsafe in
+# production because a push changes what the next run installs.
+minisoar_ref: main
+
+minisoar_user: mini-soar
+minisoar_group: mini-soar
+minisoar_port: 8080
+
+minisoar_binary: "{{ minisoar_dir }}/minisoar-go"
+minisoar_prev_binary: "{{ minisoar_dir }}/minisoar-go.prev"
+minisoar_build_stamp: "{{ minisoar_dir }}/.built-rev"
+minisoar_config: "{{ minisoar_dir }}/config.local.yaml"
+
+# The VM already runs this version; pinning avoids "latest" drifting between
+# lab and clinic. Bump deliberately.
+minisoar_go_version: "1.27.1"
+minisoar_go_root: /usr/local/go
+
+# One-run escape hatch for the dirty-checkout guard. Set it only after backing
+# up the edited files; the git module still runs with force=false, so it can
+# refuse to move the checkout rather than overwrite anything.
+minisoar_allow_dirty: false
+
+minisoar_packages:
+  - git
+  - gcc
+  - libc6-dev
+  - sqlite3
+  - curl
+  - ca-certificates

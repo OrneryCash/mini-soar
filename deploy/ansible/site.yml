@@ -1,0 +1,9 @@
+- name: Deploy mini-SOAR
+  hosts: minisoar
+  # Overridable so a verify-only run needs no root:
+  #   ansible-playbook site.yml --tags verify -e minisoar_become=false
+  become: "{{ minisoar_become | default(true) }}"
+  # One host at a time: a failed deploy stops before touching the next clinic.
+  serial: 1
+  roles:
+    - minisoar

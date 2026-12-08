@@ -1,0 +1,197 @@
+---
+# Read-only audit of the Better Call SOAR lab.
+#
+# Changes nothing on any host: no become, no package installs, no restarts.
+# It records what is actually running so a deployment note can be checked
+# against reality before any play writes to these machines.
+#
+#   ansible-playbook audit.yml
+#   -> reports/parts/<host>.md, assembled into reports/audit-<timestamp>.md
+#
+# Runs as the login user on purpose: the absence of passwordless sudo is
+# itself a finding, and every task below succeeds without root.
+- name: Reset the report directory on the controller
+  hosts: localhost
+  gather_facts: false
+  vars:
+    audit_dir: "{{ playbook_dir }}/reports"
+  tasks:
+    - name: Drop fragments from a previous run
+      ansible.builtin.file:
+        path: "{{ audit_dir }}"
+        state: absent
+
+    - name: Create a clean parts directory
+      ansible.builtin.file:
+        path: "{{ audit_dir }}/parts"
+        state: directory
+        mode: "0755"
+
+- name: Collect observed state from every lab host
+  hosts: lab
+  gather_facts: true
+  become: false
+  vars:
+    audit_parts: "{{ playbook_dir }}/reports/parts"
+  tasks:
+    - name: Baseline — identity, size, installed toolchain, listening sockets
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set +e -o pipefail
+          . /etc/os-release 2>/dev/null
+          echo "os=${PRETTY_NAME:-unknown}"
+          echo "kernel=$(uname -r)"
+          echo "vcpu=$(nproc)"
+          echo "mem_mb=$(awk '/MemTotal/{printf "%d", $2/1024}' /proc/meminfo)"
+          echo "disk=$(df -Pm / | awk 'NR==2{printf "%s GB free of %s GB", int($4/1024), int($2/1024)}')"
+          echo "python=$(python3 -V 2>&1)"
+          echo "git=$(git --version 2>/dev/null || echo none)"
+          if [ -x /usr/local/go/bin/go ]; then
+            echo "go=$(/usr/local/go/bin/go version 2>&1)"
+          elif command -v go >/dev/null 2>&1; then
+            echo "go=$(go version 2>&1)"
+          else
+            echo "go=none"
+          fi
+          echo "docker=$(docker --version 2>/dev/null || echo none)"
+          echo "listen=$(ss -ltn 2>/dev/null | awk 'NR>1{n=split($4,a,":"); p=a[n]; if (p!="") print p}' | sort -n -u | tr '\n' ' ')"
+          units=$(systemctl list-units --type=service --state=running --no-legend --no-pager 2>/dev/null)
+          echo "services=$(echo "$units" | awk '{print $1}' | grep -Ei 'wazuh|minisoar|docker|shuffle' | tr '\n' ' ')"
+          echo "sudo_nopasswd=$(sudo -n true 2>/dev/null && echo yes || echo no)"
+          exit 0
+      register: audit_base
+      changed_when: false
+      check_mode: false
+
+    - name: Mini-SOAR specifics — checkout, stamp, config contract, live API
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set +e -o pipefail
+          D=/opt/minisoar
+          echo "service=$(systemctl is-active minisoar 2>/dev/null) / $(systemctl is-enabled minisoar 2>/dev/null)"
+          if [ -d "$D/.git" ]; then
+            echo "head=$(git -C "$D" rev-parse --short HEAD 2>/dev/null) ($(git -C "$D" log -1 --format='%ci %s' 2>/dev/null))"
+            echo "origin_ref=$(git -C "$D" rev-parse --short origin/main 2>/dev/null) as of $(git -C "$D" log -1 --format='%ci' origin/main 2>/dev/null)"
+            echo "last_fetch=$(stat -c '%y' "$D/.git/FETCH_HEAD" 2>/dev/null || echo never)"
+            echo "ahead_behind=$(git -C "$D" rev-list --count --left-right HEAD...origin/main 2>/dev/null | awk '{print "ahead "$1", behind "$2}')"
+            echo "dirty_tracked=$(git -C "$D" status --porcelain --untracked-files=no 2>/dev/null | wc -l) file(s)"
+            dirty=$(git -C "$D" status --porcelain --untracked-files=no 2>/dev/null)
+            echo "dirty_list=$(echo "$dirty" | awk '{print $2}' | tr '\n' ' ')"
+          else
+            echo "head=no git checkout at $D"
+          fi
+          echo "build_stamp=$(cat "$D/.built-rev" 2>/dev/null || echo MISSING)"
+          if [ -f "$D/config.local.yaml" ]; then
+            stat -c 'config=%n mode=%a owner=%U group=%G size=%s' "$D/config.local.yaml"
+            echo "config_keys=$(grep -oE '^[a-z_]+:' "$D/config.local.yaml" | tr -d ':' | tr '\n' ' ')"
+            echo "config_auth_block=$(grep -qE '^auth:' "$D/config.local.yaml" && echo present || echo MISSING)"
+          else
+            echo "config=MISSING"
+          fi
+          echo "binary=$(ls -l $D/minisoar-go 2>/dev/null | awk '{print $5" bytes, "$6" "$7" "$8}')"
+          echo "prev_binary=$(ls -l $D/minisoar-go.prev 2>/dev/null | awk '{print $5" bytes"}' || echo none)"
+          echo "api_unauth_stats=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8080/api/stats 2>/dev/null)"
+          unit=$(systemctl cat minisoar 2>/dev/null)
+          echo "unit_hardening=$(echo "$unit" | grep -cE '^(ProtectSystem=strict|NoNewPrivileges=(yes|true)|PrivateTmp=(yes|true))') of 3"
+          echo "unit_exec=$(systemctl cat minisoar 2>/dev/null | grep '^ExecStart=' | head -1)"
+          echo "update_script=$(test -x /usr/local/bin/minisoar-update && echo present || echo absent)"
+          exit 0
+      register: audit_minisoar
+      changed_when: false
+      check_mode: false
+      when: "'minisoar' in group_names"
+
+    - name: Wazuh specifics — manager units, custom content, enrolled agents
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set +e -o pipefail
+          for u in wazuh-manager wazuh-indexer wazuh-dashboard; do
+            printf '%s=%s\n' "$u" "$(systemctl is-active $u 2>/dev/null || echo absent)"
+          done
+          echo "ossec_conf=$(stat -c '%a %U:%G %y' /var/ossec/etc/ossec.conf 2>/dev/null || echo unreadable)"
+          echo "local_rules=$(stat -c '%s bytes, mtime %y' /var/ossec/etc/rules/local_rules.xml 2>/dev/null || echo MISSING)"
+          echo "rule_files=$(ls /var/ossec/etc/rules/*.xml 2>/dev/null | wc -l)"
+          echo "decoder_files=$(ls /var/ossec/etc/decoders/*.xml 2>/dev/null | wc -l)"
+          echo "enrolled_agents=$(wc -l < /var/ossec/etc/client.keys 2>/dev/null || echo unreadable)"
+          echo "ar_scripts=$(ls /var/ossec/active-response/bin/ 2>/dev/null | tr '\n' ' ')"
+          exit 0
+      register: audit_wazuh
+      changed_when: false
+      check_mode: false
+      when: "inventory_hostname == 'wazuh'"
+
+    - name: Shuffle specifics — compose project, container health
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set +e -o pipefail
+          echo "containers_running=$(docker ps -q 2>/dev/null | wc -l)"
+          echo "containers_unhealthy=$(docker ps -q --filter health=unhealthy 2>/dev/null | wc -l)"
+          be=$(docker ps -q --filter name=shuffle-backend 2>/dev/null | head -1)
+          if [ -n "$be" ]; then
+            FMT='{% raw %}{{ index .Config.Labels "com.docker.compose.project.config_files" }}{% endraw %}'
+            echo "compose_project=$(docker inspect "$be" --format "$FMT" 2>/dev/null)"
+            IMG='{% raw %}{{ .Config.Image }}{% endraw %}'
+            echo "backend_image=$(docker inspect "$be" --format "$IMG" 2>/dev/null)"
+          fi
+          echo "compose_dir=$(ls -d /home/shuffle/Shuffle 2>/dev/null || echo absent)"
+          exit 0
+      register: audit_shuffle
+      changed_when: false
+      check_mode: false
+      when: "inventory_hostname == 'shuffle'"
+
+    - name: Endpoint specifics — Wazuh agent state
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set +e -o pipefail
+          echo "agent_service=$(systemctl is-active wazuh-agent 2>/dev/null || echo absent)"
+          echo "ossec_dir=$(test -d /var/ossec && echo present || echo absent)"
+          echo "agent_config=$(test -r /var/ossec/etc/ossec.conf && echo readable || echo 'not readable without root')"
+          echo "client_keys=$(test -r /var/ossec/etc/client.keys && echo readable || echo 'not readable without root')"
+          exit 0
+      register: audit_endhost
+      changed_when: false
+      check_mode: false
+      when: "'endhosts' in group_names"
+
+    - name: Write this host's report fragment on the controller
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/templates/audit-host.md.j2"
+        dest: "{{ audit_parts }}/{{ inventory_hostname }}.md"
+        mode: "0644"
+      delegate_to: localhost
+
+- name: Assemble the fragments into one report
+  hosts: localhost
+  gather_facts: false
+  vars:
+    audit_dir: "{{ playbook_dir }}/reports"
+    stamp: "{{ lookup('pipe', 'date +%Y%m%d-%H%M') }}"
+  tasks:
+    - name: Write the report header
+      ansible.builtin.copy:
+        dest: "{{ audit_dir }}/parts/00-header.md"
+        mode: "0644"
+        content: |
+          # Better Call SOAR — lab audit {{ stamp }}
+
+          Read-only snapshot produced by `deploy/ansible/audit.yml` from the
+          controller. Nothing on the hosts was changed: no become, no installs,
+          no restarts. Interpret with `deploy/ansible/RESEARCH.md`.
+
+          Regenerate: `cd deploy/ansible && ansible-playbook audit.yml`
+
+    - name: Concatenate the fragments
+      ansible.builtin.assemble:
+        src: "{{ audit_dir }}/parts"
+        dest: "{{ audit_dir }}/audit-{{ stamp }}.md"
+        mode: "0644"
+
+    - name: Report path
+      ansible.builtin.debug:
+        msg: "{{ audit_dir }}/audit-{{ stamp }}.md"

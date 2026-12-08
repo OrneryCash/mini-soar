@@ -1,0 +1,66 @@
+---
+# Assertions on observed state, not on what the play believes it did.
+- name: Collect service facts
+  ansible.builtin.service_facts:
+
+- name: The service is active
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.services['minisoar.service'].state | default('absent') == "running"
+    fail_msg: >-
+      minisoar is
+      {{ ansible_facts.services['minisoar.service'].state | default('not installed') }}.
+      Check journalctl -u minisoar -n 50 — a fail-closed build exits when
+      auth.users or the bind address is missing.
+    success_msg: "service running"
+
+- name: The port is listening
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: "{{ minisoar_port }}"
+    timeout: 10
+    state: started
+
+# The whole point of the hardening: an unauthenticated API call must be
+# refused. A 200 here means the deploy regressed the auth work.
+- name: Call the API without credentials
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ minisoar_port }}/api/stats"
+    status_code: 401
+  register: minisoar_unauth
+  failed_when: false
+
+- name: The API refuses unauthenticated calls
+  ansible.builtin.assert:
+    that:
+      - minisoar_unauth.status == 401
+    fail_msg: >-
+      /api/stats answered {{ minisoar_unauth.status | default('no response') }}
+      without credentials. Expected 401. Do not promote this build.
+    success_msg: "unauthenticated /api/stats -> 401"
+
+- name: Read the checked-out revision  # noqa: command-instead-of-module
+  ansible.builtin.command:
+    cmd: "git -C {{ minisoar_dir }} rev-parse HEAD"
+  register: minisoar_verify_rev
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Compare the running checkout with the build stamp
+  ansible.builtin.command:
+    cmd: "cat {{ minisoar_build_stamp }}"
+  register: minisoar_stamp_out
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: The stamp matches the checkout
+  ansible.builtin.assert:
+    that:
+      - (minisoar_stamp_out.stdout | trim) == (minisoar_verify_rev.stdout | trim)
+    fail_msg: >-
+      Stamp says {{ minisoar_stamp_out.stdout | default('nothing') }} but the
+      checkout is at {{ minisoar_verify_rev.stdout | default('unknown') }}. The
+      running binary is not the code on disk.
+    success_msg: "binary stamp matches checkout"

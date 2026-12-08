@@ -109,7 +109,6 @@ func actionBlockIP(fields map[string]interface{}, ipField string, duration int, 
 	if ip == "" {
 		return map[string]interface{}{"status": "skipped", "detail": "no source IP in alert"}
 	}
-	backend := CONFIG.Firewall
 	dur := duration
 	if dur == 0 {
 		dur = CONFIG.BlockDefault
@@ -122,9 +121,14 @@ func actionBlockIP(fields map[string]interface{}, ipField string, duration int, 
 		// Simulated (the default): record exactly what would have run, change nothing.
 		status = "simulated"
 		detail = fmt.Sprintf("SIMULATED block of %s for %ds — set block_ip to real in Settings to enforce it", ip, dur)
-	case !wazuh.configured():
+	case !responderAvailable():
 		status = "error"
-		detail = "block_ip is set to real but the Wazuh API is not configured"
+		detail = "block_ip is set to real but a real responder is not configured — set responder: wazuh|ansible"
+	case responderName() != "wazuh":
+		// The Ansible executor is designed but not wired yet: fail closed rather than
+		// silently using the Wazuh client under an Ansible label.
+		status = "error"
+		detail = "block_ip: responder " + responderName() + " ยังไม่รองรับการสั่งจริงในเวอร์ชันนี้"
 	default:
 		agentID, err := wazuh.agentIDFor(str(fields["host"]))
 		if err != nil {
@@ -143,13 +147,16 @@ func actionBlockIP(fields map[string]interface{}, ipField string, duration int, 
 		detail = fmt.Sprintf("QUEUED firewall-drop %s for %ds on agent %s — verify with iptables on the endpoint",
 			ip, dur, agentID)
 	}
+	// backend is the legacy firewall_backend column: left NULL on new rows. The
+	// executor that actually ran is recorded in responder.
 	_, _ = auditInsert("blocks", map[string]interface{}{
 		"ts": nowISO(), "ip": ip, "duration": dur, "expires_at": expiresISO,
-		"backend": backend, "status": status,
+		"responder": responderName(), "status": status,
 	})
 	dj, _ := json.Marshal(map[string]interface{}{"ip": ip, "duration": dur, "result": detail})
 	_, _ = auditInsert("actions", map[string]interface{}{
-		"ts": nowISO(), "alert_id": alertID, "playbook": playbook, "action": "block_ip", "detail": string(dj),
+		"ts": nowISO(), "alert_id": alertID, "playbook": playbook, "action": "block_ip",
+		"detail": string(dj), "status": status,
 	})
 	return map[string]interface{}{"status": status, "detail": detail, "ip": ip}
 }
@@ -167,8 +174,10 @@ func actionIsolateHost(fields map[string]interface{}, hostField string, alertID 
 	case !actionIsReal("isolate_host"):
 		status = "isolated_simulated"
 		detail = "SIMULATED isolation of " + host + " — set isolate_host to real in Settings to enforce it"
-	case !wazuh.configured():
-		status, detail = "error", "isolate_host is set to real but the Wazuh API is not configured"
+	case !responderAvailable():
+		status, detail = "error", "isolate_host is set to real but a real responder is not configured — set responder: wazuh|ansible"
+	case responderName() != "wazuh":
+		status, detail = "error", "isolate_host: responder "+responderName()+" ยังไม่รองรับการสั่งจริงในเวอร์ชันนี้"
 	default:
 		agentID, err := wazuh.agentIDFor(host)
 		if err != nil {
@@ -190,19 +199,31 @@ func actionIsolateHost(fields map[string]interface{}, hostField string, alertID 
 	_, _ = auditInsert("actions", map[string]interface{}{
 		"ts": nowISO(), "alert_id": alertID, "playbook": playbook, "action": "isolate_host",
 		"detail": detail + "  [mode: " + actionMode("isolate_host") + "]",
+		"status": status,
 	})
 	return map[string]interface{}{"status": status, "detail": detail, "host": host}
 }
 
 func actionEvidence(fields map[string]interface{}, alert map[string]interface{}, alertID int64, playbook string) map[string]interface{} {
 	dir := filepath.Join(BASE, CONFIG.EvidenceDir)
-	_ = os.MkdirAll(dir, 0o755)
 	path := filepath.Join(dir, fmt.Sprintf("alert-%d-%d.json", alertID, time.Now().Unix()))
 	b, _ := json.MarshalIndent(alert, "", "  ")
-	_ = os.WriteFile(path, b, 0o644)
+
+	// Like the engine's audit step, this row states what actually happened: the
+	// column must not fall back to the schema default "executed" when the write failed.
+	status, detail := "ok", path
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		status, detail = "error", "evidence dir: "+err.Error()
+	} else if err := os.WriteFile(path, b, 0o644); err != nil {
+		status, detail = "error", "write "+path+": "+err.Error()
+	}
 	_, _ = auditInsert("actions", map[string]interface{}{
-		"ts": nowISO(), "alert_id": alertID, "playbook": playbook, "action": "preserve_evidence", "detail": path,
+		"ts": nowISO(), "alert_id": alertID, "playbook": playbook, "action": "preserve_evidence",
+		"detail": detail, "status": status,
 	})
+	if status != "ok" {
+		return map[string]interface{}{"status": "error", "detail": detail}
+	}
 	return map[string]interface{}{"status": "saved", "detail": path}
 }
 

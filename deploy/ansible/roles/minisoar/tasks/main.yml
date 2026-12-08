@@ -1,0 +1,12 @@
+---
+- name: Base host preparation
+  ansible.builtin.import_tasks: base.yml
+  tags: [base]
+
+- name: Checkout, build and service
+  ansible.builtin.import_tasks: app.yml
+  tags: [app]
+
+- name: Verify observed state
+  ansible.builtin.import_tasks: verify.yml
+  tags: [verify]

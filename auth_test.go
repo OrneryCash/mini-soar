@@ -53,14 +53,19 @@ func newTestEnv(t *testing.T, mutate func(*Config)) *testEnv {
 	}
 
 	oldBase, oldConfig, oldPages, oldLoginPage, oldDB := BASE, CONFIG, pages, loginPage, db
+	oldResponder := activeResponder
 	t.Cleanup(func() {
 		if db != nil && db != oldDB {
 			db.Close()
 		}
 		BASE, CONFIG, pages, loginPage, db = oldBase, oldConfig, oldPages, oldLoginPage, oldDB
+		activeResponder = oldResponder
 		sessionIdleTimeout = 30 * time.Minute
 		sessionAbsoluteTimeout = 12 * time.Hour
 	})
+
+	// A test that never picks a responder must not inherit a real one.
+	activeResponder = simulatedResponder{}
 
 	BASE = dir
 	CONFIG = Config{}

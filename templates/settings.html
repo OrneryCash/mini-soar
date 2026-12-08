@@ -19,14 +19,13 @@
 {{end}}
 
 <div class="card" style="margin-bottom:16px">
-  <strong>สถานะ Wazuh API (ใช้เฉพาะโหมดของจริง)</strong>
+  <strong>สถานะผู้ตอบสนอง (Responder): {{.ResponderLabel}}</strong>
   <div style="font-size:13px;margin-top:6px">
-    {{if .WazuhOK}}<span class="tag on">เชื่อมต่อได้</span>{{else}}<span class="tag off">เชื่อมต่อไม่ได้</span>{{end}}
-    <span style="color:#5a6b82;margin-left:8px">{{.WazuhMsg}}</span>
+    {{if eq .ResponderName "simulated"}}<span class="tag auto">จำลอง</span>{{else if .ResponderOK}}<span class="tag on">พร้อมใช้งาน</span>{{else}}<span class="tag off">ใช้งานไม่ได้</span>{{end}}
+    <span style="color:#5a6b82;margin-left:8px">{{.ResponderMsg}}</span>
   </div>
   <div style="font-size:12px;color:#8a97ab;margin-top:8px">
-    โหมดของจริงใช้ Wazuh Active Response: SOAR สั่งผ่าน API ของ manager แล้วให้ <b>agent</b> ทำงานที่ปลายทางเอง
-    — SOAR ไม่มีรหัสของโฮสต์ และแก้ allowlist/TTL ในสคริปต์ที่ endpoint ไม่ได้
+    {{.ResponderAbout}}
   </div>
 </div>
 

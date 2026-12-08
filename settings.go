@@ -35,13 +35,11 @@ type ActionSpec struct {
 var actionSpecs = []ActionSpec{
 	{
 		Name: "isolate_host", Label: "แยกโฮสต์", High: true,
-		Backend: "Wazuh Active Response (isolate-host.sh)",
-		Detail:  "ตัดการเชื่อมต่อทั้งหมดของโฮสต์ ยกเว้น Wazuh manager และเครื่องควบคุม — สคริปต์มี allowlist และ TTL ยกเลิกเองอัตโนมัติ",
+		// Backend/Detail come from the selected responder — see actionStates().
 	},
 	{
 		Name: "block_ip", Label: "บล็อกไอพี", High: true,
-		Backend: "Wazuh Active Response (firewall-drop)",
-		Detail:  "สั่งให้ endpoint ใส่ iptables DROP ที่ IP ต้นทาง ผ่าน Wazuh API — บล็อกที่ปลายทาง ไม่ใช่ที่ตัว SOAR",
+		// Backend/Detail come from the selected responder — see actionStates().
 	},
 	{
 		Name: "preserve_evidence", Label: "เก็บหลักฐาน", High: false,
@@ -131,6 +129,11 @@ func actionStates() []ActionState {
 		m := modeSimulate
 		if settingGet("mode."+s.Name, modeSimulate) == modeReal {
 			m = modeReal
+		}
+		// The two destructive actions are described by whatever executor is
+		// selected, so the page cannot claim Wazuh while running something else.
+		if s.Name == "block_ip" || s.Name == "isolate_host" {
+			s.Backend, s.Detail = activeResponder.Describe(s.Name)
 		}
 		out = append(out, ActionState{ActionSpec: s, Mode: m, Real: m == modeReal})
 	}
