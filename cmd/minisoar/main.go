@@ -4,7 +4,7 @@
 // package (and so `go test ./...` never compiles a main).
 package main
 
-import "github.com/OrneryCash/mini-soar/internal/app"
+import "minisoar/internal/app"
 
 func main() {
 	app.Main()

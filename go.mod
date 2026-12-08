@@ -1,4 +1,4 @@
-module github.com/OrneryCash/mini-soar
+module minisoar
 
 go 1.27.1
 

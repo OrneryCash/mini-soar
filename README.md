@@ -43,6 +43,11 @@ The binary resolves its assets from the executable's directory (falling back to
 the working directory when `config.yaml` is not beside it), so `make build` at
 the repo root and the deployed `/opt/minisoar` layout behave the same way.
 
+The module path is `minisoar` on purpose: it is host-free. Nothing outside this
+repository imports the module, so it does not need to name a forge (and building
+never contacts GitHub). Third-party code is still fetched as Go modules —
+`mattn/go-sqlite3` and `yaml.v3` — unless you vendor it (`go mod vendor`).
+
 ## Build, run, test
 
 ```bash

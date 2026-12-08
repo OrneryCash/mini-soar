@@ -1,6 +1,10 @@
 # Non-secret knobs only. Anything secret belongs in config.local.yaml on the
 # host, provisioned once by the operator — the play never writes it.
 minisoar_dir: /opt/minisoar
+# Where the host clones from. The default is the public repo; override it with
+# an internal mirror or a bare repo on the host/controller to deploy without
+# reaching GitHub:
+#   -e minisoar_repo=file:///srv/git/mini-soar.git
 minisoar_repo: https://github.com/OrneryCash/mini-soar.git
 # Pin a commit for a clinic; `main` is convenient in the lab and unsafe in
 # production because a push changes what the next run installs.
