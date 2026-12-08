@@ -32,6 +32,8 @@ func responderFor(name string) responder {
 		return wazuhResponder{}
 	case "ansible":
 		return ansibleResponder{}
+	case "ssh":
+		return sshResponder{}
 	default:
 		return simulatedResponder{}
 	}

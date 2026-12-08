@@ -65,6 +65,20 @@ type AnsibleConfig struct {
 	MaxParallel int    `yaml:"max_parallel"`
 }
 
+// SSHConfig drives the ssh responder: mini-SOAR connects to the endpoint and
+// runs one root-owned wrapper script (/usr/local/sbin/minisoar-act). It is the
+// SIEM-independent executor — no manager, no agent, no Ansible on the SOAR.
+//
+// The allowlist and the maximum TTL live in that script, on the endpoint, so a
+// compromised SOAR can choose an IP and a duration and nothing else.
+type SSHConfig struct {
+	Binary  string            `yaml:"binary"` // ssh client, default "ssh"
+	User    string            `yaml:"user"`   // login on the endpoint
+	Key     string            `yaml:"key"`    // private key (0600); relative to the install dir
+	Timeout int               `yaml:"timeout_seconds"`
+	Hosts   map[string]string `yaml:"hosts"` // alert host name -> address; absent = use the name
+}
+
 type Config struct {
 	Server struct {
 		Host string `yaml:"host"`
@@ -76,6 +90,7 @@ type Config struct {
 	Line         LineConfig    `yaml:"line"`
 	Wazuh        WazuhConfig   `yaml:"wazuh"`
 	Ansible      AnsibleConfig `yaml:"ansible"`
+	SSH          SSHConfig     `yaml:"ssh"`
 	Auth         AuthConfig    `yaml:"auth"`
 	// Responder names the real executor: simulated | wazuh | ansible. Empty is
 	// meaningful — it means "derive", so the tracked config.yaml must never set it.
@@ -326,12 +341,15 @@ func responderChoice(c *Config) (name, source string, err error) {
 	if v := strings.TrimSpace(c.Responder); v != "" {
 		n := strings.ToLower(v)
 		switch n {
-		case "simulated", "wazuh", "ansible":
+		case "simulated", "wazuh", "ansible", "ssh":
 		default:
-			return "", "", fmt.Errorf("responder %q ไม่ถูกต้อง — ใช้ได้เฉพาะ simulated | wazuh | ansible", c.Responder)
+			return "", "", fmt.Errorf("responder %q ไม่ถูกต้อง — ใช้ได้เฉพาะ simulated | wazuh | ansible | ssh", c.Responder)
 		}
 		if n == "wazuh" && strings.TrimSpace(c.Wazuh.APIURL) == "" {
 			return "", "", fmt.Errorf("responder: wazuh แต่ wazuh.api_url ว่าง — ตั้ง API URL หรือเปลี่ยนเป็น simulated")
+		}
+		if n == "ssh" && (strings.TrimSpace(c.SSH.User) == "" || strings.TrimSpace(c.SSH.Key) == "") {
+			return "", "", fmt.Errorf("responder: ssh แต่ ssh.user หรือ ssh.key ว่าง — ตั้งค่าให้ครบ หรือเปลี่ยนเป็น simulated")
 		}
 		return n, "explicit", nil
 	}

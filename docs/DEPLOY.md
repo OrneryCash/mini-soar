@@ -161,6 +161,48 @@ curl -sS -X POST http://10.10.221.26:8080/webhook \
 `notify` is the only action that leaves the box by default; see `/settings` for
 the per-action mode (`simulated` / `real`).
 
+## 9b. Running without a SIEM (the ssh responder)
+
+Intake is already SIEM-agnostic: `POST /webhook` with `X-Mini-SOAR-Secret` accepts
+any JSON, and `fields.go` maps Wazuh/Elastic/Splunk/Sentinel field names. Nothing
+about receiving an alert requires Wazuh.
+
+Real *actions* were the SIEM-bound part. `responder: ssh` removes that: mini-SOAR
+connects to the endpoint and runs one root-owned wrapper script. No manager, no
+agent, no Ansible on the SOAR.
+
+```yaml
+# config.local.yaml
+responder: ssh
+ssh:
+  user: minisoar                     # login on the endpoint
+  key: /opt/minisoar/ssh/minisoar-act-key
+  timeout_seconds: 15
+  hosts:                             # alert host name -> address
+    end-host1: 10.10.221.22
+```
+
+Endpoint setup (wrapper, allowlist, forced-command key, sudoers) is
+`deploy/endpoint/README.md`. What the responder can do:
+
+| Action | ssh responder | Notes |
+|---|---|---|
+| `block_ip` | **yes** | IPv4, 60 s – 24 h, enforced with an nftables set that expires by itself |
+| `isolate_host` | no | needs the endpoint allowlist of manager/controller — use the Wazuh AR script |
+
+The guardrails live on the endpoint: the allowlist cannot be blocked, the TTL is
+capped, and the key is a forced command (`sudo /usr/local/sbin/minisoar-act
+$SSH_ORIGINAL_COMMAND`) so it cannot open a shell. A compromised SOAR can pick an
+IP and a duration — nothing else.
+
+Proof on the lab endpoint:
+
+```bash
+ssh -i act-key minisoar@end-host1 'block 203.0.113.10 60'
+ssh -i act-key minisoar@end-host1 'list'      # element with "expires 59s"
+# 65 s later: the kernel removed it; no timer, no cleanup job
+```
+
 ## 10. Verify — do not skip
 
 | Check | Command | Expected |
