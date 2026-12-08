@@ -1,0 +1,30 @@
+---
+# Called by mini-SOAR's ansible responder:
+#   ansible-playbook -i <inventory> isolate.yml --limit <host> -e duration=<seconds>
+#
+# The wrapper always allows the addresses of the live SSH sessions plus
+# /etc/minisoar/allowlist, and arms a systemd timer that calls `unisolate`
+# before it applies the drop rules. A failed arm aborts the isolation.
+- name: Isolate the endpoint
+  hosts: all
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Ask the endpoint wrapper to isolate
+      ansible.builtin.command:
+        cmd: "sudo -n /usr/local/sbin/minisoar-act isolate {{ duration }}"
+      changed_when: true
+
+    - name: Read the isolation state back
+      ansible.builtin.command:
+        cmd: "sudo -n /usr/local/sbin/minisoar-act list"
+      register: minisoar_state
+      changed_when: false
+
+    - name: Isolation is active
+      ansible.builtin.assert:
+        that:
+          - "'isolation: ACTIVE' in minisoar_state.stdout"
+        fail_msg: "isolation is not active after the command"
+        success_msg: "isolated for {{ duration }}s"
+        quiet: true

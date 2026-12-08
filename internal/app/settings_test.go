@@ -93,7 +93,6 @@ func TestRealActionsList(t *testing.T) {
 // has to say so plainly rather than implying something happened.
 func TestBlockIPSimulatesByDefault(t *testing.T) {
 	testDB(t)
-	CONFIG.Wazuh = WazuhConfig{} // no API configured
 	fields := map[string]interface{}{"host": "end-host2", "src_ip": "203.0.113.123"}
 	res := actionBlockIP(fields, "src_ip", 600, 1, "t3-bruteforce")
 	if got := str(res["status"]); got != "simulated" {
@@ -104,11 +103,12 @@ func TestBlockIPSimulatesByDefault(t *testing.T) {
 	}
 }
 
-// Armed but unreachable is an ERROR, not a success. Reporting "done" when the API is
-// missing is exactly the class of lie this project has been fixing.
-func TestBlockIPRealWithoutAPIIsError(t *testing.T) {
+// Armed but unreachable is an ERROR, not a success. Reporting "done" when the
+// executor is missing is exactly the class of lie this project has been fixing.
+func TestBlockIPRealWithoutAResponderIsError(t *testing.T) {
 	testDB(t)
-	CONFIG.Wazuh = WazuhConfig{}
+	useResponder(t, "ansible")
+	CONFIG.Ansible = AnsibleConfig{Inventory: "/nonexistent/hosts.yml", PlaybookDir: "/nonexistent/playbooks"}
 	setActionMode("block_ip", modeReal)
 	fields := map[string]interface{}{"host": "end-host2", "src_ip": "203.0.113.123"}
 	res := actionBlockIP(fields, "src_ip", 600, 1, "t3-bruteforce")

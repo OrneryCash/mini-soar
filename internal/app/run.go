@@ -161,8 +161,8 @@ func Main() {
 		return
 	}
 
-	// Which real executor this process uses. Absent `responder` derives from
-	// wazuh.api_url, which is what keeps the deployed VM's behaviour unchanged.
+	// Which real executor this process uses. Absent `responder` stays simulated;
+	// a real executor is always an explicit choice.
 	if err := selectResponder(&CONFIG); err != nil {
 		log.Fatalf("config: %v", err)
 	}

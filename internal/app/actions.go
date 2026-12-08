@@ -123,7 +123,7 @@ func actionBlockIP(fields map[string]interface{}, ipField string, duration int, 
 		detail = fmt.Sprintf("SIMULATED block of %s for %ds — set block_ip to real in Settings to enforce it", ip, dur)
 	case !responderAvailable():
 		status = "error"
-		detail = "block_ip is set to real but a real responder is not configured — set responder: wazuh|ansible"
+		detail = "block_ip is set to real but a real responder is not configured — set responder: ansible"
 	case responderName() == "ansible":
 		host := str(fields["host"])
 		out, err := ansibleBlock(host, ip, dur)
@@ -133,28 +133,11 @@ func actionBlockIP(fields map[string]interface{}, ipField string, duration int, 
 		}
 		status = "executed"
 		detail = fmt.Sprintf("EXECUTED block of %s for %ds on %s via ansible — %s", ip, dur, host, out)
-	case responderName() != "wazuh":
-		// Every real executor (wazuh, ansible) is handled above; anything
-		// else fails closed instead of silently doing nothing under a real label.
+	default:
+		// The only real executor is ansible; anything else fails closed instead
+		// of silently doing nothing under a real label.
 		status = "error"
 		detail = "block_ip: responder " + responderName() + " ยังไม่รองรับการสั่งจริงในเวอร์ชันนี้"
-	default:
-		agentID, err := wazuh.agentIDFor(str(fields["host"]))
-		if err != nil {
-			status, detail = "error", err.Error()
-			break
-		}
-		// firewall-drop reads -srcip, and the standard script also reads
-		// alert.data.srcip — send both, per the Wazuh API contract.
-		if err := wazuh.runActiveResponse(agentID, "!firewall-drop",
-			[]string{"-srcip", ip}, map[string]interface{}{"srcip": ip}); err != nil {
-			status, detail = "error", err.Error()
-			break
-		}
-		// 200 means QUEUED on the manager, not executed on the agent. Never "done".
-		status = "queued"
-		detail = fmt.Sprintf("QUEUED firewall-drop %s for %ds on agent %s — verify with iptables on the endpoint",
-			ip, dur, agentID)
 	}
 	// backend is the legacy firewall_backend column: left NULL on new rows. The
 	// executor that actually ran is recorded in responder.
@@ -184,25 +167,23 @@ func actionIsolateHost(fields map[string]interface{}, hostField string, alertID 
 		status = "isolated_simulated"
 		detail = "SIMULATED isolation of " + host + " — set isolate_host to real in Settings to enforce it"
 	case !responderAvailable():
-		status, detail = "error", "isolate_host is set to real but a real responder is not configured — set responder: wazuh|ansible"
-	case responderName() != "wazuh":
-		status, detail = "error", "isolate_host: responder "+responderName()+" ยังไม่รองรับการสั่งจริงในเวอร์ชันนี้"
-	default:
-		agentID, err := wazuh.agentIDFor(host)
+		status, detail = "error", "isolate_host is set to real but a real responder is not configured — set responder: ansible"
+	case responderName() == "ansible":
+		ttl := CONFIG.Ansible.IsolateTTL
+		if ttl <= 0 {
+			ttl = 1800
+		}
+		out, err := ansibleIsolate(host, ttl)
 		if err != nil {
 			status, detail = "error", err.Error()
 			break
 		}
-		if err := wazuh.runActiveResponse(agentID, "!isolate-host", nil,
-			map[string]interface{}{"host": host}); err != nil {
-			status, detail = "error", err.Error()
-			break
-		}
-		// Queued, not done. The allowlist and the TTL live in isolate-host.sh on the
-		// endpoint, so the SOAR cannot narrow or widen them.
-		status = "queued"
-		detail = fmt.Sprintf("QUEUED isolate-host on %s (agent %s) — allowlist and TTL are enforced on the endpoint",
-			host, agentID)
+		// Synchronous: the wrapper applied the chains and read them back. The
+		// allowlist and the auto-undo timer live on the endpoint.
+		status = "executed"
+		detail = fmt.Sprintf("EXECUTED isolation of %s for %ds via ansible — %s", host, ttl, out)
+	default:
+		status, detail = "error", "isolate_host: responder "+responderName()+" ยังไม่รองรับการสั่งจริงในเวอร์ชันนี้"
 	}
 
 	_, _ = auditInsert("actions", map[string]interface{}{

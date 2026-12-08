@@ -1,4 +1,7 @@
 #!/bin/bash
+# LEGACY (2026-12-08): the Wazuh Active Response path. mini-SOAR no longer
+# calls this; isolation now runs through the ansible responder and
+# deploy/endpoint/minisoar-act. Kept as the reference implementation.
 # isolate-host.sh — Wazuh Active Response: isolate THIS host from the network.
 #
 # Deployed to the agent's /var/ossec/active-response/bin/ (root-owned) and invoked

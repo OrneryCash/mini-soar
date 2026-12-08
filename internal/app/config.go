@@ -32,19 +32,6 @@ type LineConfig struct {
 	APIBase       string      `yaml:"api_base"` // test hook; empty = real LINE
 }
 
-// WazuhConfig is the manager's REST API, used to run REAL Active Response.
-//
-// The SOAR never touches an endpoint directly: it asks the manager's API to queue an
-// Active Response command and the AGENT runs it locally. That is why no host
-// credentials live in mini-SOAR, why the manager's own logs record every real
-// action, and why the endpoint's guardrails (allowlist, TTL) cannot be overridden
-// from the SOAR. Credentials belong in config.local.yaml (gitignored) or the env.
-type WazuhConfig struct {
-	APIURL  string `yaml:"api_url"` // e.g. https://10.10.221.18:55000
-	APIUser string `yaml:"api_user"`
-	APIPass string `yaml:"api_password"`
-}
-
 // AuthConfig is the human side of the credential split. Users maps a username to
 // a self-describing PBKDF2 hash (pbkdf2$sha256$<iterations>$<b64salt>$<b64key>),
 // produced by `./minisoar -hash-password`. It belongs in config.local.yaml
@@ -63,6 +50,9 @@ type AnsibleConfig struct {
 	PlaybookDir string `yaml:"playbook_dir"`
 	TimeoutSecs int    `yaml:"timeout_seconds"`
 	MaxParallel int    `yaml:"max_parallel"`
+	// IsolateTTL is how long isolation lasts before the endpoint's timer undoes
+	// it. The endpoint caps it again; this is only the requested value.
+	IsolateTTL int `yaml:"isolate_ttl_seconds"`
 }
 
 type Config struct {
@@ -74,7 +64,6 @@ type Config struct {
 	DataDir      string        `yaml:"data_dir"`
 	EvidenceDir  string        `yaml:"evidence_dir"`
 	Line         LineConfig    `yaml:"line"`
-	Wazuh        WazuhConfig   `yaml:"wazuh"`
 	Ansible      AnsibleConfig `yaml:"ansible"`
 	Auth         AuthConfig    `yaml:"auth"`
 	// Responder names the real executor: simulated | wazuh | ansible. Empty is
@@ -139,15 +128,6 @@ func mergeLineOverlay(dst, o *Config) {
 	if o.Firewall != "" {
 		dst.Firewall = o.Firewall
 	}
-	if o.Wazuh.APIURL != "" {
-		dst.Wazuh.APIURL = o.Wazuh.APIURL
-	}
-	if o.Wazuh.APIUser != "" {
-		dst.Wazuh.APIUser = o.Wazuh.APIUser
-	}
-	if o.Wazuh.APIPass != "" {
-		dst.Wazuh.APIPass = o.Wazuh.APIPass
-	}
 	if o.Responder != "" {
 		dst.Responder = o.Responder
 	}
@@ -208,15 +188,6 @@ func loadConfig() (Config, error) {
 	}
 	if v := os.Getenv("LINE_API_BASE"); v != "" {
 		c.Line.APIBase = v
-	}
-	if v := os.Getenv("WAZUH_API_URL"); v != "" {
-		c.Wazuh.APIURL = v
-	}
-	if v := os.Getenv("WAZUH_API_USER"); v != "" {
-		c.Wazuh.APIUser = v
-	}
-	if v := os.Getenv("WAZUH_API_PASSWORD"); v != "" {
-		c.Wazuh.APIPass = v
 	}
 	if v := os.Getenv("MINISOAR_RESPONDER"); v != "" {
 		c.Responder = v
@@ -324,25 +295,18 @@ func sevParts(n int64) (string, string) {
 
 // responderChoice resolves which real executor this process uses.
 //
-// Compatibility guarantee for the deployed VM: `responder` is absent there, and its
-// config.local.yaml carries wazuh.*, so it derives "wazuh" and behaves exactly as
-// before. Ansible is never inferred; only an explicit key selects it. A typo must
-// refuse to start rather than silently pick a backend.
+// Ansible is never inferred: only an explicit `responder: ansible` selects a real
+// executor, so a host with no responder configured stays on `simulated`. A typo
+// must refuse to start rather than silently pick a backend.
 func responderChoice(c *Config) (name, source string, err error) {
 	if v := strings.TrimSpace(c.Responder); v != "" {
 		n := strings.ToLower(v)
 		switch n {
-		case "simulated", "wazuh", "ansible":
+		case "simulated", "ansible":
 		default:
-			return "", "", fmt.Errorf("responder %q ไม่ถูกต้อง — ใช้ได้เฉพาะ simulated | wazuh | ansible", c.Responder)
-		}
-		if n == "wazuh" && strings.TrimSpace(c.Wazuh.APIURL) == "" {
-			return "", "", fmt.Errorf("responder: wazuh แต่ wazuh.api_url ว่าง — ตั้ง API URL หรือเปลี่ยนเป็น simulated")
+			return "", "", fmt.Errorf("responder %q ไม่ถูกต้อง — ใช้ได้เฉพาะ simulated | ansible", c.Responder)
 		}
 		return n, "explicit", nil
-	}
-	if strings.TrimSpace(c.Wazuh.APIURL) != "" {
-		return "wazuh", "derived from wazuh.api_url", nil
 	}
 	return "simulated", "default", nil
 }

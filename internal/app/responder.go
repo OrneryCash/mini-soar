@@ -28,8 +28,6 @@ var activeResponder responder = simulatedResponder{}
 
 func responderFor(name string) responder {
 	switch name {
-	case "wazuh":
-		return wazuhResponder{}
 	case "ansible":
 		return ansibleResponder{}
 	default:
@@ -64,35 +62,6 @@ func (simulatedResponder) Health() (bool, string) {
 	return true, "โหมดจำลองเท่านั้น — ไม่ได้เลือกผู้ตอบสนอง"
 }
 func (simulatedResponder) Available() (bool, string) { return true, "" }
-
-// ---------------------------------------------------------------- wazuh
-
-type wazuhResponder struct{}
-
-func (wazuhResponder) Name() string  { return "wazuh" }
-func (wazuhResponder) Label() string { return "Wazuh Active Response" }
-func (wazuhResponder) About() string {
-	return "โหมดของจริงใช้ Wazuh Active Response: SOAR สั่งผ่าน API ของ manager แล้วให้ agent ทำงานที่ปลายทางเอง" +
-		" — SOAR ไม่มีรหัสของโฮสต์ และแก้ allowlist/TTL ในสคริปต์ที่ endpoint ไม่ได้"
-}
-func (wazuhResponder) Describe(action string) (string, string) {
-	switch action {
-	case "isolate_host":
-		return "Wazuh Active Response (isolate-host.sh)",
-			"ตัดการเชื่อมต่อทั้งหมดของโฮสต์ ยกเว้น Wazuh manager และเครื่องควบคุม — สคริปต์มี allowlist และ TTL ยกเลิกเองอัตโนมัติ"
-	case "block_ip":
-		return "Wazuh Active Response (firewall-drop)",
-			"สั่งให้ endpoint ใส่ iptables DROP ที่ IP ต้นทาง ผ่าน Wazuh API — บล็อกที่ปลายทาง ไม่ใช่ที่ตัว SOAR"
-	}
-	return "", ""
-}
-func (wazuhResponder) Health() (bool, string) { return wazuhHealth() }
-func (wazuhResponder) Available() (bool, string) {
-	if !wazuh.configured() {
-		return false, "ยังไม่ได้ตั้งค่า Wazuh API (config.local.yaml)"
-	}
-	return true, ""
-}
 
 // ---------------------------------------------------------------- ansible
 

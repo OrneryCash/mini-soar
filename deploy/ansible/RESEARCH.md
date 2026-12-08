@@ -6,6 +6,12 @@ from inside the lab. Setup for that controller is in `README.md`.
 **Evidence:** every number below is from `reports/audit-20261208-0913.md`, produced by
 `ansible-playbook audit.yml` against the four live hosts. Nothing was changed on any host.
 
+> **Update (later the same day).** The Wazuh Active Response path was removed. The
+> `ansible` responder now executes both `block_ip` and `isolate_host` through the
+> endpoint wrapper (`deploy/endpoint/minisoar-act`), so Wazuh is an alert source
+> only. Sections below that describe AR as the only real executor are kept as the
+> research record of the starting point, not as current design.
+
 > **สรุปสั้น (ไทย).** Ansible เหมาะกับงานนี้เพราะทุกเครื่องเป็น Ubuntu + SSH อยู่แล้ว และไม่ต้องติดตั้ง
 > agent เพิ่ม สิ่งที่ได้คือ deployment ที่ทำซ้ำได้ (idempotent), audit แบบอ่านอย่างเดียว และหลักฐานว่า
 > เครื่องจริงตรงกับ repo หรือไม่ — ซึ่งผล audit วันนี้พบว่า**ไม่ตรง 6 จุด** รวมถึง Go toolchain อยู่คนละที่

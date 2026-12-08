@@ -26,7 +26,7 @@ internal/app/          the whole service: engine, handlers, storage, UI
   line.go              LINE Messaging API payloads + disclosure policy
   line_agg.go          per-incident message aggregation, daily cap
   wazuh.go             Wazuh manager API client (real Active Response)
-  responder.go         simulated | wazuh | ansible executors
+  responder.go         simulated | ansible executors
   handlers_*.go        webhook, admin API, Thai UI pages, settings
   views.go             template data structs
   webutil.go           JSON helpers
@@ -86,8 +86,8 @@ Identical behaviour, verified live:
   `rule_id` / `rule_group` in the haystack
 - Actions: `notify` (LINE Messaging API / simulated), `block_ip` (stateful, backend-configurable),
   `isolate_host`, `preserve_evidence`, `audit`
-- Responders: `wazuh` (Active Response via the manager API), `ansible` (SIEM-independent —
-  playbook calling the endpoint wrapper)
+- Responders: `ansible` (runs a playbook that calls the root-owned endpoint wrapper) or
+  `simulated`; Wazuh is only an alert source, never an executor
 - Human gates with per-step `gate` override, the **locked** `isolate_host` safety envelope,
   and the approval **time-box** (`auto_execute` / `escalate`)
 - Thai web UI: dashboard / playbooks / approvals / audit, live-refresh JS, edit modal,

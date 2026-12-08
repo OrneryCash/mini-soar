@@ -181,6 +181,7 @@ ansible:
   inventory: ansi/inventory/hosts.yml
   playbook_dir: ansi/playbooks
   timeout_seconds: 60
+  isolate_ttl_seconds: 1800      # how long an isolation lasts before auto-undo
 ```
 
 The inventory maps an alert's `host` field to an address and a login
@@ -262,10 +263,11 @@ tar -czf /backup/evidence.tgz -C /opt/minisoar evidence
 ```
 Restore: stop the service, put the three back, start it, re-run section 10.
 
-**Isolation on endpoints** (optional): `deploy/active-response/isolate-host.sh`
-goes to each agent's `/var/ossec/active-response/bin/`, with the site allowlist in
-`/var/ossec/etc/minisoar-isolate.conf`. The allowlist and TTL live on the
-endpoint, so a compromised SOAR cannot widen them.
+**Isolation on endpoints** is the ansible responder's `isolate.yml`: the wrapper
+drops everything except loopback, `/etc/minisoar/allowlist` and the live SSH
+peers, and a systemd timer undoes it after `isolate_ttl_seconds`. The old Wazuh
+Active Response script is kept in `deploy/active-response/` as legacy and is no
+longer used by the app.
 
 ## 12. Hardening checklist
 

@@ -92,13 +92,14 @@ sudo nft list set inet minisoar blocked4
 | | |
 |---|---|
 | Can | block one IPv4 for 60 s … 24 h, unblock it, list the set |
-| Cannot | block an allowlisted address, exceed 24 h, isolate the whole host, get a root shell beyond this one command |
+| Can (isolation) | drop everything except loopback, the allowlist and the live SSH peers; auto-undo via a systemd timer armed *before* the rules are applied |
+| Cannot | block an allowlisted address, exceed 24 h, isolate with an empty allowlist, get a root shell beyond this one command |
 | Expiry | nftables set timeout — the kernel removes the element; no timer to fail |
 
-`isolate_host` is deliberately **not** part of this wrapper: cutting a whole host
-needs the manager/controller allowlist that `isolate-host.sh` (the Wazuh Active
-Response script) already implements, and getting it wrong locks you out. Use
-Wazuh AR for isolation, or run `isolate-host.sh` by hand.
+Isolation is the one verb that can lock a machine out. It refuses when the
+allowlist has no IPv4 entry, always allows the live SSH peers, and arms the
+auto-undo timer before applying the chains — if the timer cannot be armed, no
+isolation happens. Test it first on a host you can also reach through a console.
 
 ## Residual risk, stated plainly
 

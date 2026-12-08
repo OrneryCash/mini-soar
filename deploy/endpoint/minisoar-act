@@ -1,15 +1,17 @@
 #!/bin/bash
-# minisoar-act — the only command a mini-SOAR key may run on this endpoint.
+# minisoar-act — the only command mini-SOAR may run on this endpoint.
 #
-# Reached over SSH through a forced command in the key's authorized_keys line:
+# Reached by the ansible responder (or by hand, over SSH):
+#   sudo -n /usr/local/sbin/minisoar-act block <ipv4> <seconds>
+#   sudo -n /usr/local/sbin/minisoar-act unblock <ipv4>
+#   sudo -n /usr/local/sbin/minisoar-act isolate <seconds>
+#   sudo -n /usr/local/sbin/minisoar-act unisolate
+#   sudo -n /usr/local/sbin/minisoar-act list
 #
-#   command="sudo /usr/local/sbin/minisoar-act $SSH_ORIGINAL_COMMAND",no-pty,no-port-forwarding,no-agent-forwarding ssh-ed25519 AAAA... soar-actions
-#
-# so the client sends only:  block <ipv4> <seconds>   |   unblock <ipv4>   |   list
-#
-# The guardrails live HERE, not in the SOAR: the allowlist, the TTL cap and the
-# set of possible actions. A compromised SOAR can choose an IP and a duration;
-# it cannot widen either, cannot read this file, and cannot get a shell.
+# The guardrails live HERE, not in the SOAR: the allowlist, the TTL caps and the
+# set of possible verbs. A compromised SOAR can choose an IP and a duration; it
+# cannot widen either, and isolation always keeps the caller's own address and
+# the allowlist reachable.
 set -euo pipefail
 
 ALLOW_FILE=${MINISOAR_ALLOW_FILE:-/etc/minisoar/allowlist}
@@ -17,11 +19,12 @@ MIN_TTL=60
 MAX_TTL=86400
 TABLE=minisoar
 SET4=blocked4
+ALLOW_SET=allowed4
 
 log() { logger -t minisoar-act -- "$*" 2>/dev/null || true; printf '%s\n' "$*"; }
 die() { log "error: $*"; exit 2; }
 
-[ "$(id -u)" -eq 0 ] || die "must run as root (use the sudoers rule + forced command)"
+[ "$(id -u)" -eq 0 ] || die "must run as root (sudoers rule for this script)"
 
 valid_ipv4() {
     local ip=$1 octet
@@ -63,6 +66,59 @@ ensure_table() {
     fi
 }
 
+# IPv4 entries from the allowlist, one per line (comments and blanks removed).
+allowlist_v4() {
+    python3 - "$ALLOW_FILE" <<'PY'
+import ipaddress, sys
+for raw in open(sys.argv[1], encoding="utf-8"):
+    line = raw.split("#", 1)[0].strip()
+    if not line:
+        continue
+    try:
+        net = ipaddress.ip_network(line, strict=False)
+    except ValueError:
+        sys.exit(3)
+    if net.version == 4:
+        print(net)
+PY
+}
+
+# Addresses of the live management sessions, so isolation cannot cut its own
+# path. sudo may strip SSH_CLIENT, so the sshd peers are read from the kernel
+# too; every address found is allowed through.
+caller_ips() {
+    local c=${SSH_CLIENT:-}
+    if [ -n "$c" ]; then printf '%s\n' "${c%% *}"; fi
+    ss -Htn state established '( sport = :22 )' 2>/dev/null \
+        | awk '{print $4}' | sed 's/:[0-9]*$//' | sort -u
+}
+
+arm_auto_undo() {
+    local ttl=$1 unit="minisoar-unisolate-$(date +%s)"
+    systemd-run --quiet --collect --on-active="${ttl}s" --unit="$unit" \
+        /usr/local/sbin/minisoar-act unisolate >/dev/null 2>&1 \
+        || die "cannot arm the auto-undo timer — refusing to isolate"
+    printf '%s\n' "$unit"
+}
+
+isolate_on() {
+    nft list chain inet "$TABLE" iso_in >/dev/null 2>&1 && return 0
+    nft add chain inet "$TABLE" iso_in '{ type filter hook input priority -20; policy accept; }'
+    nft add chain inet "$TABLE" iso_fwd '{ type filter hook forward priority -20; policy accept; }'
+    nft add rule inet "$TABLE" iso_in iif lo accept
+    nft add rule inet "$TABLE" iso_in ip saddr @"$ALLOW_SET" accept
+    nft add rule inet "$TABLE" iso_in ct state established,related accept
+    nft add rule inet "$TABLE" iso_in drop
+    nft add rule inet "$TABLE" iso_fwd ip saddr @"$ALLOW_SET" accept
+    nft add rule inet "$TABLE" iso_fwd ct state established,related accept
+    nft add rule inet "$TABLE" iso_fwd drop
+}
+
+isolate_off() {
+    nft delete chain inet "$TABLE" iso_in 2>/dev/null || true
+    nft delete chain inet "$TABLE" iso_fwd 2>/dev/null || true
+}
+
 case "${1:-}" in
 block)
     ip=${2:-}
@@ -93,10 +149,56 @@ unblock)
     nft delete element inet "$TABLE" "$SET4" "{ $ip }" 2>/dev/null || true
     log "unblocked $ip"
     ;;
+isolate)
+    ttl=${2:-1800}
+    [[ $ttl =~ ^[0-9]+$ ]] || die "ttl must be a number of seconds"
+    ((ttl >= MIN_TTL && ttl <= MAX_TTL)) || die "ttl $ttl outside $MIN_TTL..$MAX_TTL"
+    [ -r "$ALLOW_FILE" ] || die "no $ALLOW_FILE — refusing to isolate without an allowlist"
+
+    ensure_table
+    nft list set inet "$TABLE" "$ALLOW_SET" >/dev/null 2>&1 || \
+        nft add set inet "$TABLE" "$ALLOW_SET" '{ type ipv4_addr; flags interval; }'
+    nft flush set inet "$TABLE" "$ALLOW_SET"
+
+    tmp=$(mktemp)
+    allowlist_v4 > "$tmp" || { rm -f "$tmp"; die "$ALLOW_FILE is malformed — refusing (fix the CIDR list)"; }
+    cidrs=0
+    while read -r cidr; do
+        [ -n "$cidr" ] || continue
+        nft add element inet "$TABLE" "$ALLOW_SET" "{ $cidr }"
+        cidrs=$((cidrs + 1))
+    done < "$tmp"
+    rm -f "$tmp"
+    ((cidrs > 0)) || die "$ALLOW_FILE has no IPv4 entry — refusing to isolate without one"
+    callers=0
+    while read -r caller; do
+        [ -n "$caller" ] || continue
+        nft add element inet "$TABLE" "$ALLOW_SET" "{ $caller }"
+        callers=$((callers + 1))
+    done < <(caller_ips)
+
+    unit=$(arm_auto_undo "$ttl")
+    isolate_on
+    log "isolated for ${ttl}s (allowlist: $cidrs, live peers: $callers, auto-undo: $unit)"
+    ;;
+unisolate)
+    isolate_off
+    # Stop any pending timer so a later isolation is not undone early.
+    while read -r u; do
+        [ -n "$u" ] && systemctl stop "$u" >/dev/null 2>&1 || true
+    done < <(systemctl list-units --all --no-legend 'minisoar-unisolate-*' 2>/dev/null | awk '{print $1}')
+    log "unisolated (chains removed)"
+    ;;
 list)
     nft list set inet "$TABLE" "$SET4" 2>/dev/null || echo "(no set — nothing has been blocked)"
+    if nft list chain inet "$TABLE" iso_in >/dev/null 2>&1; then
+        echo "isolation: ACTIVE"
+        nft list set inet "$TABLE" "$ALLOW_SET" 2>/dev/null
+    else
+        echo "isolation: inactive"
+    fi
     ;;
 *)
-    die "usage: minisoar-act block <ipv4> [ttl] | unblock <ipv4> | list"
+    die "usage: minisoar-act block <ipv4> [ttl] | unblock <ipv4> | isolate [ttl] | unisolate | list"
     ;;
 esac
