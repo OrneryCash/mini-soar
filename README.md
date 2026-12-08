@@ -50,6 +50,8 @@ never contacts GitHub). Third-party code is still fetched as Go modules —
 
 ## Build, run, test
 
+Shipping to a clinic or another host: see [`docs/DEPLOY.md`](docs/DEPLOY.md).
+
 ```bash
 make build            # -> ./minisoar-go  (CGO on, sqlite3)
 make test             # go test ./...
