@@ -1,0 +1,31 @@
+---
+# Called by mini-SOAR's ansible responder:
+#   ansible-playbook -i <inventory> block.yml --limit <host> \
+#                    -e ip=<ipv4> -e duration=<seconds>
+#
+# No become: the endpoint's sudoers rule allows exactly the wrapper, so asking
+# sudo for that one binary works non-interactively. `become: true` would wrap
+# the command in /bin/sh, which the sudoers rule deliberately does not allow.
+- name: Block an IP on the endpoint
+  hosts: all
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Ask the endpoint wrapper to block the address
+      ansible.builtin.command:
+        cmd: "sudo -n /usr/local/sbin/minisoar-act block {{ ip }} {{ duration }}"
+      changed_when: true
+
+    - name: Read the blocked set back
+      ansible.builtin.command:
+        cmd: "sudo -n /usr/local/sbin/minisoar-act list"
+      register: minisoar_blocked
+      changed_when: false
+
+    - name: The address is in the set
+      ansible.builtin.assert:
+        that:
+          - ip in minisoar_blocked.stdout
+        fail_msg: "{{ ip }} is not in the endpoint set after the block"
+        success_msg: "{{ ip }} blocked for {{ duration }}s"
+        quiet: true

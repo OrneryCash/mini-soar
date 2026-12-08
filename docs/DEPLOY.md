@@ -20,6 +20,8 @@ mini-soar-<rev>-linux-amd64/
 ├── templates/                   HTML pages — must sit beside the binary
 ├── static/                      CSS + client JS — must sit beside the binary
 ├── playbooks/                   seed playbooks (the UI edits these in place)
+├── ansi/                        inventory + playbooks for the ansible responder
+├── endpoint/minisoar-act        the endpoint wrapper (ssh/ansible responder)
 ├── minisoar.service             systemd unit (hardened)
 └── DEPLOY.md                    this file
 ```
@@ -167,9 +169,10 @@ Intake is already SIEM-agnostic: `POST /webhook` with `X-Mini-SOAR-Secret` accep
 any JSON, and `fields.go` maps Wazuh/Elastic/Splunk/Sentinel field names. Nothing
 about receiving an alert requires Wazuh.
 
-Real *actions* were the SIEM-bound part. `responder: ssh` removes that: mini-SOAR
-connects to the endpoint and runs one root-owned wrapper script. No manager, no
-agent, no Ansible on the SOAR.
+Real *actions* were the SIEM-bound part. Two executors remove that dependency:
+`ssh` (nothing extra on the SOAR) and `ansible` (reuses ansible-core + an
+inventory + playbooks). Both call the same root-owned wrapper on the endpoint,
+so the guardrails are identical.
 
 ```yaml
 # config.local.yaml
@@ -183,9 +186,26 @@ ssh:
 ```
 
 Endpoint setup (wrapper, allowlist, forced-command key, sudoers) is
-`deploy/endpoint/README.md`. What the responder can do:
+`deploy/endpoint/README.md`. Or use Ansible as the transport, if the site already
+runs it:
 
-| Action | ssh responder | Notes |
+```yaml
+responder: ansible
+ansible:
+  binary: ansible-playbook            # default: found on PATH
+  inventory: ansi/inventory/hosts.yml
+  playbook_dir: ansi/playbooks
+  timeout_seconds: 60
+```
+
+`ansi/playbooks/block.yml` runs `sudo -n /usr/local/sbin/minisoar-act block …`,
+then reads the set back and asserts the address is in it — a zero exit means the
+block happened, not "queued". The inventory maps an alert's `host` to an address
+and a login (`ansi/inventory/hosts.yml` is the lab example).
+
+What both can do:
+
+| Action | ssh / ansible | Notes |
 |---|---|---|
 | `block_ip` | **yes** | IPv4, 60 s – 24 h, enforced with an nftables set that expires by itself |
 | `isolate_host` | no | needs the endpoint allowlist of manager/controller — use the Wazuh AR script |

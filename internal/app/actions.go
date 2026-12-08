@@ -135,9 +135,18 @@ func actionBlockIP(fields map[string]interface{}, ipField string, duration int, 
 		// endpoint (nftables set timeout), not in the SOAR.
 		status = "executed"
 		detail = fmt.Sprintf("EXECUTED block of %s for %ds on %s — %s", ip, dur, host, out)
+	case responderName() == "ansible":
+		host := str(fields["host"])
+		out, err := ansibleBlock(host, ip, dur)
+		if err != nil {
+			status, detail = "error", err.Error()
+			break
+		}
+		status = "executed"
+		detail = fmt.Sprintf("EXECUTED block of %s for %ds on %s via ansible — %s", ip, dur, host, out)
 	case responderName() != "wazuh":
-		// The Ansible executor is designed but not wired yet: fail closed rather than
-		// silently using the Wazuh client under an Ansible label.
+		// Every real executor (wazuh, ssh, ansible) is handled above; anything
+		// else fails closed instead of silently doing nothing under a real label.
 		status = "error"
 		detail = "block_ip: responder " + responderName() + " ยังไม่รองรับการสั่งจริงในเวอร์ชันนี้"
 	default:

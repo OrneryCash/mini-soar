@@ -87,7 +87,8 @@ Identical behaviour, verified live:
 - Actions: `notify` (LINE Messaging API / simulated), `block_ip` (stateful, backend-configurable),
   `isolate_host`, `preserve_evidence`, `audit`
 - Responders: `wazuh` (Active Response via the manager API), `ssh` (SIEM-independent —
-  runs a forced-command wrapper on the endpoint), `ansible` (health/description only for now)
+  forced-command wrapper on the endpoint), `ansible` (SIEM-independent — playbook
+  calling the same wrapper)
 - Human gates with per-step `gate` override, the **locked** `isolate_host` safety envelope,
   and the approval **time-box** (`auto_execute` / `escalate`)
 - Thai web UI: dashboard / playbooks / approvals / audit, live-refresh JS, edit modal,

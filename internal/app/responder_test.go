@@ -226,24 +226,39 @@ func TestSelectResponderInstallsAdapter(t *testing.T) {
 	}
 }
 
-// Ansible is selectable but its executor is a later stage: real mode must fail
-// closed with an explicit message, never fall through to the Wazuh client.
-func TestAnsibleRealActionFailsClosed(t *testing.T) {
+// The Ansible executor is wired: real mode runs the playbook, and a missing
+// playbook fails closed with its path — never a silent fall-through to Wazuh.
+func TestAnsibleRealActionRunsPlaybook(t *testing.T) {
 	testDB(t)
 	useResponder(t, "ansible")
-	dir := t.TempDir()
-	inv := filepath.Join(dir, "hosts.yml")
-	if err := os.WriteFile(inv, []byte("all:\n  hosts: {}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	CONFIG.Ansible = AnsibleConfig{Binary: "sh", Inventory: inv, PlaybookDir: dir}
+	bin, inv, pb := fakeAnsible(t)
+	CONFIG.Ansible = AnsibleConfig{Binary: bin, Inventory: inv, PlaybookDir: pb}
 	setActionMode("block_ip", modeReal)
 
-	res := actionBlockIP(map[string]interface{}{"host": "end-host2", "src_ip": "203.0.113.123"}, "src_ip", 600, 1, "t3-bruteforce")
+	res := actionBlockIP(map[string]interface{}{"host": "end-host1", "src_ip": "203.0.113.123"}, "src_ip", 600, 1, "t3-bruteforce")
+	if got := str(res["status"]); got != "executed" {
+		t.Fatalf("status = %q, want executed (detail %q)", got, str(res["detail"]))
+	}
+	if d := str(res["detail"]); !strings.Contains(d, "via ansible") {
+		t.Errorf("detail should name the ansible executor, got %q", d)
+	}
+}
+
+func TestAnsibleRealActionFailsClosedWithoutPlaybook(t *testing.T) {
+	testDB(t)
+	useResponder(t, "ansible")
+	bin, inv, pb := fakeAnsible(t)
+	if err := os.Remove(filepath.Join(pb, "block.yml")); err != nil {
+		t.Fatal(err)
+	}
+	CONFIG.Ansible = AnsibleConfig{Binary: bin, Inventory: inv, PlaybookDir: pb}
+	setActionMode("block_ip", modeReal)
+
+	res := actionBlockIP(map[string]interface{}{"host": "end-host1", "src_ip": "203.0.113.123"}, "src_ip", 600, 1, "t3-bruteforce")
 	if got := str(res["status"]); got != "error" {
 		t.Fatalf("status = %q, want error", got)
 	}
-	if d := str(res["detail"]); !strings.Contains(d, "ยังไม่รองรับ") {
-		t.Errorf("detail should say the executor is not wired yet, got %q", d)
+	if d := str(res["detail"]); !strings.Contains(d, "block.yml") {
+		t.Errorf("detail should name the missing playbook, got %q", d)
 	}
 }
