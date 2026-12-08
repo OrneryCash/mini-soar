@@ -163,33 +163,18 @@ curl -sS -X POST http://10.10.221.26:8080/webhook \
 `notify` is the only action that leaves the box by default; see `/settings` for
 the per-action mode (`simulated` / `real`).
 
-## 9b. Running without a SIEM (the ssh responder)
+## 9b. Running without a SIEM (the ansible responder)
 
 Intake is already SIEM-agnostic: `POST /webhook` with `X-Mini-SOAR-Secret` accepts
 any JSON, and `fields.go` maps Wazuh/Elastic/Splunk/Sentinel field names. Nothing
 about receiving an alert requires Wazuh.
 
-Real *actions* were the SIEM-bound part. Two executors remove that dependency:
-`ssh` (nothing extra on the SOAR) and `ansible` (reuses ansible-core + an
-inventory + playbooks). Both call the same root-owned wrapper on the endpoint,
-so the guardrails are identical.
+Real *actions* were the SIEM-bound part. `responder: ansible` removes that: the
+SOAR runs a small playbook against the endpoint, and the playbook calls one
+root-owned wrapper script. No manager, no agent, and no SIEM.
 
 ```yaml
 # config.local.yaml
-responder: ssh
-ssh:
-  user: minisoar                     # login on the endpoint
-  key: /opt/minisoar/ssh/minisoar-act-key
-  timeout_seconds: 15
-  hosts:                             # alert host name -> address
-    end-host1: 10.10.221.22
-```
-
-Endpoint setup (wrapper, allowlist, forced-command key, sudoers) is
-`deploy/endpoint/README.md`. Or use Ansible as the transport, if the site already
-runs it:
-
-```yaml
 responder: ansible
 ansible:
   binary: ansible-playbook            # default: found on PATH
@@ -198,29 +183,31 @@ ansible:
   timeout_seconds: 60
 ```
 
-`ansi/playbooks/block.yml` runs `sudo -n /usr/local/sbin/minisoar-act block …`,
-then reads the set back and asserts the address is in it — a zero exit means the
-block happened, not "queued". The inventory maps an alert's `host` to an address
-and a login (`ansi/inventory/hosts.yml` is the lab example).
+The inventory maps an alert's `host` field to an address and a login
+(`ansi/inventory/hosts.yml` is the lab example). `ansi/playbooks/block.yml`
+runs `sudo -n /usr/local/sbin/minisoar-act block …`, reads the nftables set back
+and asserts the address is in it — a zero exit means the block happened, not
+"queued".
 
-What both can do:
+Endpoint setup (wrapper, allowlist, sudoers, key) is `deploy/endpoint/README.md`.
+What the responder can do:
 
-| Action | ssh / ansible | Notes |
+| Action | ansible responder | Notes |
 |---|---|---|
 | `block_ip` | **yes** | IPv4, 60 s – 24 h, enforced with an nftables set that expires by itself |
 | `isolate_host` | no | needs the endpoint allowlist of manager/controller — use the Wazuh AR script |
 
 The guardrails live on the endpoint: the allowlist cannot be blocked, the TTL is
-capped, and the key is a forced command (`sudo /usr/local/sbin/minisoar-act
-$SSH_ORIGINAL_COMMAND`) so it cannot open a shell. A compromised SOAR can pick an
-IP and a duration — nothing else.
+capped, and sudo is limited to the wrapper — an alert can choose an IP and a
+duration, nothing else.
 
 Proof on the lab endpoint:
 
 ```bash
-ssh -i act-key minisoar@end-host1 'block 203.0.113.10 60'
-ssh -i act-key minisoar@end-host1 'list'      # element with "expires 59s"
-# 65 s later: the kernel removed it; no timer, no cleanup job
+ansible-playbook -i ansi/inventory/hosts.yml ansi/playbooks/block.yml \
+  --limit end-host1 -e ip=203.0.113.15 -e duration=60
+# ok=3 changed=1 failed=0, then the assert confirms it is in the set
+# 65 s later the kernel removed it; no timer, no cleanup job
 ```
 
 ## 10. Verify — do not skip

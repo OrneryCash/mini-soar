@@ -1,10 +1,9 @@
 package app
 
-// The ansible responder is the same containment path as the ssh responder, with
-// Ansible as the transport: SOAR runs a small playbook against the endpoint, and
-// the playbook calls the same root-owned wrapper. Ansible does not replace the
-// guardrails — the allowlist, the TTL cap and the verbs still live in
-// /usr/local/sbin/minisoar-act on the endpoint.
+// The ansible responder is the SIEM-independent containment path: mini-SOAR runs
+// a small playbook against the endpoint, and the playbook calls one root-owned
+// wrapper. Ansible is only the transport — the allowlist, the TTL cap and the
+// verbs live in /usr/local/sbin/minisoar-act on the endpoint.
 
 import (
 	"context"
@@ -13,12 +12,24 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 )
 
-const ansibleDefaultTimeout = 60
+const (
+	ansibleDefaultTimeout = 60
+	// Bounds shared by every real executor. The endpoint script enforces the
+	// same range; failing here avoids opening a connection for a request that
+	// cannot succeed.
+	minBlockTTL = 60
+	maxBlockTTL = 86400
+)
+
+// hostNameRe is deliberately narrow: an inventory host name or an address, with
+// no shell metacharacters.
+var hostNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
 
 // lastLines keeps the tail of a playbook run for the audit row; the full output
 // is not useful there and can be long.
@@ -40,11 +51,11 @@ func ansibleBlockArgs(host, ip string, ttl int) (bin string, args []string, err 
 	if parsed.To4() == nil {
 		return "", nil, fmt.Errorf("block_ip: %s is IPv6 — the endpoint wrapper handles IPv4 in this version", ip)
 	}
-	if ttl < sshMinTTL || ttl > sshMaxTTL {
-		return "", nil, fmt.Errorf("block_ip: duration %ds outside %d..%d", ttl, sshMinTTL, sshMaxTTL)
+	if ttl < minBlockTTL || ttl > maxBlockTTL {
+		return "", nil, fmt.Errorf("block_ip: duration %ds outside %d..%d", ttl, minBlockTTL, maxBlockTTL)
 	}
 	name := strings.TrimSpace(host)
-	if !sshHostRe.MatchString(name) {
+	if !hostNameRe.MatchString(name) {
 		return "", nil, fmt.Errorf("host %q is not a valid inventory name", host)
 	}
 

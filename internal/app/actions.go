@@ -123,18 +123,7 @@ func actionBlockIP(fields map[string]interface{}, ipField string, duration int, 
 		detail = fmt.Sprintf("SIMULATED block of %s for %ds — set block_ip to real in Settings to enforce it", ip, dur)
 	case !responderAvailable():
 		status = "error"
-		detail = "block_ip is set to real but a real responder is not configured — set responder: wazuh|ssh"
-	case responderName() == "ssh":
-		host := str(fields["host"])
-		out, err := sshBlock(host, ip, dur)
-		if err != nil {
-			status, detail = "error", err.Error()
-			break
-		}
-		// Synchronous: the wrapper ran and returned. The block expires on the
-		// endpoint (nftables set timeout), not in the SOAR.
-		status = "executed"
-		detail = fmt.Sprintf("EXECUTED block of %s for %ds on %s — %s", ip, dur, host, out)
+		detail = "block_ip is set to real but a real responder is not configured — set responder: wazuh|ansible"
 	case responderName() == "ansible":
 		host := str(fields["host"])
 		out, err := ansibleBlock(host, ip, dur)
@@ -145,7 +134,7 @@ func actionBlockIP(fields map[string]interface{}, ipField string, duration int, 
 		status = "executed"
 		detail = fmt.Sprintf("EXECUTED block of %s for %ds on %s via ansible — %s", ip, dur, host, out)
 	case responderName() != "wazuh":
-		// Every real executor (wazuh, ssh, ansible) is handled above; anything
+		// Every real executor (wazuh, ansible) is handled above; anything
 		// else fails closed instead of silently doing nothing under a real label.
 		status = "error"
 		detail = "block_ip: responder " + responderName() + " ยังไม่รองรับการสั่งจริงในเวอร์ชันนี้"
@@ -196,8 +185,6 @@ func actionIsolateHost(fields map[string]interface{}, hostField string, alertID 
 		detail = "SIMULATED isolation of " + host + " — set isolate_host to real in Settings to enforce it"
 	case !responderAvailable():
 		status, detail = "error", "isolate_host is set to real but a real responder is not configured — set responder: wazuh|ansible"
-	case responderName() == "ssh":
-		status, detail = "error", "isolate_host: the ssh responder supports block_ip only — full isolation needs the Wazuh Active Response script (isolate-host.sh) because the endpoint allowlist must include the manager and the controller"
 	case responderName() != "wazuh":
 		status, detail = "error", "isolate_host: responder "+responderName()+" ยังไม่รองรับการสั่งจริงในเวอร์ชันนี้"
 	default:
