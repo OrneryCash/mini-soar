@@ -1,0 +1,93 @@
+---
+# Proves, on every host in the lab, the four things a deploy depends on:
+# connection, facts, a change that is reported once and then not repeated, and
+# an assertion that reads state back. Writes only /tmp/ansible-smoke.
+#
+#   ansible-playbook smoke-test.yml --check --diff   # preview, changes nothing
+#   ansible-playbook smoke-test.yml                  # first run: changed
+#   ansible-playbook smoke-test.yml                  # second run: changed=0
+#   ansible-playbook smoke-test.yml -e smoke_cleanup=true
+- name: Ansible smoke test across the lab
+  hosts: lab
+  gather_facts: true
+  become: false
+  vars:
+    smoke_dir: /tmp/ansible-smoke
+    smoke_cleanup: false
+  tasks:
+    - name: Facts — the interpreter is supported and the OS is known
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.python_version is version('3.9', '>=')
+          - ansible_facts.os_family == 'Debian'
+        fail_msg: >-
+          {{ inventory_hostname }} reports Python
+          {{ ansible_facts.python_version }} / {{ ansible_facts.os_family }};
+          this lab is Ubuntu with Python 3.14.
+        success_msg: "{{ inventory_hostname }}: Python {{ ansible_facts.python_version }}"
+
+    - name: Create the scratch directory
+      ansible.builtin.file:
+        path: "{{ smoke_dir }}"
+        state: directory
+        mode: "0700"
+      notify: Report the handler
+
+    - name: Write a payload with copy
+      ansible.builtin.copy:
+        dest: "{{ smoke_dir }}/payload.txt"
+        content: |
+          host={{ inventory_hostname }}
+          address={{ ansible_host | default('unresolved') }}
+        mode: "0600"
+      notify: Report the handler
+
+    - name: Render a template
+      ansible.builtin.template:
+        src: smoke.j2
+        dest: "{{ smoke_dir }}/rendered.txt"
+        mode: "0644"
+
+    - name: Read the rendered file back
+      ansible.builtin.slurp:
+        src: "{{ smoke_dir }}/rendered.txt"
+      register: smoke_rendered
+      changed_when: false
+      # In check mode the template task above is not applied, so there is no
+      # file to read. Skipping keeps --check a truthful preview instead of a
+      # false failure.
+      when: not ansible_check_mode
+
+    - name: The rendered file really names this host
+      ansible.builtin.assert:
+        that:
+          - inventory_hostname in (smoke_rendered.content | b64decode)
+        fail_msg: "rendered.txt does not mention {{ inventory_hostname }}"
+        success_msg: "{{ inventory_hostname }}: template round-trip ok"
+        quiet: true
+      when: not ansible_check_mode
+
+    - name: Read-only command — must never report changed
+      ansible.builtin.command:
+        cmd: uname -s
+      register: smoke_uname
+      changed_when: false
+      check_mode: false
+
+    - name: The kernel name came back
+      ansible.builtin.assert:
+        that:
+          - smoke_uname.stdout in ['Linux', 'Darwin']
+        fail_msg: "uname -s returned {{ smoke_uname.stdout | default('nothing') }}"
+        quiet: true
+
+    - name: Remove the scratch directory (opt-in)
+      ansible.builtin.file:
+        path: "{{ smoke_dir }}"
+        state: absent
+      when: smoke_cleanup | bool
+
+  handlers:
+    - name: Report the handler
+      ansible.builtin.debug:
+        msg: "handler ran once on {{ inventory_hostname }} after a changed task"

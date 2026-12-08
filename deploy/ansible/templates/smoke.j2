@@ -1,0 +1,5 @@
+host={{ inventory_hostname }}
+address={{ ansible_host | default('unresolved') }}
+os={{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}
+python={{ ansible_facts.python_version }}
+kernel={{ ansible_facts.kernel }}

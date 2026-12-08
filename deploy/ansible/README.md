@@ -12,6 +12,7 @@ deploy/ansible/
   ansible.cfg            inventory default, pipelining
   site.yml               one play, serial 1
   audit.yml              read-only audit of every host; writes reports/
+  smoke-test.yml         exercises connection, facts, idempotency, handlers
   RESEARCH.md            research note: findings, scope boundary, phased plan
   inventory/lab.yml      minisoar + lab_services + endhosts groups
   templates/audit-host.md.j2
@@ -112,6 +113,7 @@ Two caveats:
 ```bash
 cd deploy/ansible
 ansible-playbook audit.yml                      # read-only, no sudo, writes reports/
+ansible-playbook smoke-test.yml --check         # proves Ansible itself, changes nothing
 ansible-playbook site.yml --list-hosts          # who it would touch
 ansible-playbook site.yml --check --diff -K     # preview, changes nothing
 ansible-playbook site.yml -K                    # apply
