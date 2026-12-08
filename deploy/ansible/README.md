@@ -45,11 +45,14 @@ the live VM, in the order they will stop a run:
 
 - SSH key auth from the controller to the host, and passwordless sudo for the
   deploy user (the play uses `become`).
-- Go on the target at `/usr/local/go` (checked, not installed — see
-  `tasks/base.yml` for why).
-- `config.local.yaml` already provisioned on the host, mode `0600`, owned by
-  `mini-soar`, containing `auth.users`, `webhook_secret` and `server.host`.
-  The play asserts this and fails with instructions; it never writes a secret.
+- Go on the target at `minisoar_go_root`. On the current VM that is
+  `/home/mini-soar/go-tc/go` (go1.27.1) — not `/usr/local/go`; see
+  `RESEARCH.md` F1. The role checks the version, it never installs a toolchain.
+- `config.local.yaml` already provisioned in `minisoar_dir` (`/opt/minisoar`),
+  mode `0600`, owned by `mini-soar`, containing `auth.users`, `webhook_secret`
+  and `server.host`. It is read from the unit's `WorkingDirectory`; the binary
+  has no `-config` flag. The play asserts this and fails with instructions; it
+  never writes a secret.
 
 ## Run
 
@@ -76,7 +79,7 @@ Tags: `base`, `app`, `verify`. Use `--tags verify` only after a full run —
 |---|---|
 | packages | `git gcc libc6-dev sqlite3 curl ca-certificates` present |
 | checkout | `git fetch` + checkout `minisoar_ref`, `force=false` |
-| build | `go build` only when HEAD differs from `.built-rev` |
+| build | `go build ./cmd/minisoar` only when HEAD differs from `.built-rev` |
 | binary | previous binary kept as `minisoar-go.prev` |
 | unit | `/etc/systemd/system/minisoar.service` from the template |
 | service | one restart, only when the binary or unit changed |

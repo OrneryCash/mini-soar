@@ -57,7 +57,7 @@
 
 - name: Build the binary
   ansible.builtin.command:
-    cmd: "{{ minisoar_go_root }}/bin/go build -o {{ minisoar_binary }}.new ."
+    cmd: "{{ minisoar_go_root }}/bin/go build -o {{ minisoar_binary }}.new {{ minisoar_build_pkg }}"
     chdir: "{{ minisoar_dir }}"
   environment:
     CGO_ENABLED: "1"

@@ -15,10 +15,15 @@ minisoar_prev_binary: "{{ minisoar_dir }}/minisoar-go.prev"
 minisoar_build_stamp: "{{ minisoar_dir }}/.built-rev"
 minisoar_config: "{{ minisoar_dir }}/config.local.yaml"
 
+# The Go package to build. The repository keeps cmd/minisoar as the only main;
+# building "." would now produce nothing.
+minisoar_build_pkg: ./cmd/minisoar
+
 # The VM already runs this version; pinning avoids "latest" drifting between
-# lab and clinic. Bump deliberately.
+# lab and clinic. Bump deliberately. The root is where the lab keeps the
+# per-user toolchain (RESEARCH.md F1); override for a system-wide install.
 minisoar_go_version: "1.27.1"
-minisoar_go_root: /usr/local/go
+minisoar_go_root: /home/mini-soar/go-tc/go
 
 # One-run escape hatch for the dirty-checkout guard. Set it only after backing
 # up the edited files; the git module still runs with force=false, so it can

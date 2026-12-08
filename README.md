@@ -1,24 +1,74 @@
-# mini-SOAR (Go port)
+# Better Call SOAR — mini-SOAR (Go)
 
-A 1:1 port of the Python mini-SOAR PoC to Go — engine **and** Thai web UI.
+A small, self-hosted SOAR for Thai clinics: it takes alerts from any SIEM
+(Wazuh / Elastic / Splunk / Sentinel), matches them against playbooks, gates the
+risky actions behind human approval, and reports to LINE — with a Thai web UI.
 
-## What's here
+Originally a 1:1 port of the Python mini-SOAR PoC; the Go build is now the one
+that ships.
 
-| File / dir | Ported from |
-|---|---|
-| `core.go` | `app/core.py` (engine: extraction, matching, actions, playbooks, approvals) |
-| `main.go` | `app/main.py` (webhook + Thai UI + 19 admin-API routes) |
-| `templates/*.html` | `app/templates/*.html` (rewritten from Jinja2 to Go `html/template`) |
-| `static/style.css` | unchanged |
-| `playbooks/*.yaml` | data (the single source of truth) |
-| `config.yaml` | unchanged |
+## Layout
 
-## Run
+```
+cmd/minisoar/          entry point only (flags + app.Main)
+internal/app/          the whole service: engine, handlers, storage, UI
+  run.go               startup, routing table, template loading
+  config.go            config schema + loader (config.yaml → config.local.yaml)
+  models.go            alert / incident / action types
+  matching.go          pattern + keyword matching, severity floor
+  fields.go            field aliases (Wazuh / Elastic / Splunk / Sentinel)
+  engine.go            alert → playbook → actions pipeline
+  actions.go           notify / block_ip / isolate_host / preserve_evidence / audit
+  approvals.go         human gates, time-box
+  playbooks.go         YAML load/save, validation, history
+  storage.go           SQLite (WAL), audit log, incidents
+  auth.go              sessions, PBKDF2 users, webhook secret + CIDRs, CSRF
+  line.go              LINE Messaging API payloads + disclosure policy
+  line_agg.go          per-incident message aggregation, daily cap
+  wazuh.go             Wazuh manager API client (real Active Response)
+  responder.go         simulated | wazuh | ansible executors
+  handlers_*.go        webhook, admin API, Thai UI pages, settings
+  views.go             template data structs
+  webutil.go           JSON helpers
+  *_test.go            unit + HTTP tests (run from the repo root, see testmain_test.go)
+templates/             html/template pages (loaded from the binary's directory)
+static/                CSS and client JS
+playbooks/             playbook YAML — runtime data the UI edits in place
+config.yaml            tracked defaults (never secrets)
+config.local.yaml      gitignored: auth.users, webhook_secret, LINE token
+deploy/                Ansible role + read-only audit + research note
+```
+
+The binary resolves its assets from the executable's directory (falling back to
+the working directory when `config.yaml` is not beside it), so `make build` at
+the repo root and the deployed `/opt/minisoar` layout behave the same way.
+
+## Build, run, test
 
 ```bash
-go build -o minisoar-go .
-./minisoar-go          # http://localhost:8080
+make build            # -> ./minisoar-go  (CGO on, sqlite3)
+make test             # go test ./...
+make vet fmt-check    # what CI should run
+make run              # go run ./cmd/minisoar
 ```
+
+Without make:
+
+```bash
+go build -o minisoar-go ./cmd/minisoar
+go test ./...
+./minisoar-go                      # http://localhost:8080
+```
+
+The service refuses to start without an `auth.users` entry unless
+`auth.insecure_dev: true` is set (loopback only). Provision credentials once:
+
+```bash
+printf '%s' 'the-password' | ./minisoar-go -hash-password -user admin
+./minisoar-go -gen-webhook-secret
+```
+
+Both write to `config.local.yaml` beside the binary.
 
 ## Parity with the Python version
 

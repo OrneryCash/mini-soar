@@ -9,7 +9,10 @@ Type=simple
 User={{ minisoar_user }}
 Group={{ minisoar_group }}
 WorkingDirectory={{ minisoar_dir }}
-ExecStart={{ minisoar_binary }} -config {{ minisoar_config }}
+# config.yaml and config.local.yaml are read from WorkingDirectory. The binary
+# has no -config flag: passing one makes flag.Parse exit and the unit
+# restart-loop, so the path is expressed by the working directory alone.
+ExecStart={{ minisoar_binary }}
 Restart=on-failure
 RestartSec=3
 
