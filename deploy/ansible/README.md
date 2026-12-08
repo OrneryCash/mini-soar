@@ -93,16 +93,17 @@ one-time setup, already done on the current VM.
    ```
 
 Measured on 2026-12-08 from `soar`: `ansible-core 2.20.1`, `ping` SUCCESS on
-`soar`, `wazuh`, `shuffle`, `end-host2`; `audit.yml` completed with
-`failed=0` on all four.
+`soar`, `wazuh`, `shuffle`, `end-host1`, `end-host2`; `audit.yml` completed
+with `failed=0` on all five.
 
 Two caveats:
 
-- **`end-host1` (10.10.221.22, Wazuh agent 001) is not in the inventory.** It is
-  enrolled in the manager, but the lab key is not in its `authorized_keys` and
-  no password for it is on file. Add it once a credential exists.
+- **`end-host1` (10.10.221.22, Wazuh agent 001) joined later.** Its login had
+  no key, so the controller's public key was installed once over password auth;
+  from then on it is key-only. No password is stored in this repository or in
+  the play.
 - **The controller key is a credential.** Anyone who can read
-  `~/.ssh/id_ed25519_deploy` on `soar` can log in to the other three hosts as
+  `~/.ssh/id_ed25519_deploy` on `soar` can log in to the other four hosts as
   their login users. Keep `soar` access limited, and rotate that key when the
   course ends.
 

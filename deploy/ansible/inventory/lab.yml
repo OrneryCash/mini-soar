@@ -33,12 +33,12 @@ all:
     # Monitored endpoints. The Wazuh agent is the thing Ansible should own here.
     endhosts:
       hosts:
+        end-host1:
+          ansible_host: 10.10.221.22
+          ansible_user: end-host1
         end-host2:
           ansible_host: 10.10.221.29
           ansible_user: end-host2
-        # end-host1 (10.10.221.22, agent 001) is enrolled in Wazuh but has no
-        # SSH credential in this lab: the lab key is not in its authorized_keys
-        # and no password is on file. Add it here once that is provisioned.
 
     # Everything Ansible may read. Used by audit.yml.
     lab:
